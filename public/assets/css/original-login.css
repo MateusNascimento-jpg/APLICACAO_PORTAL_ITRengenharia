@@ -197,6 +197,19 @@
     padding:12px 12px 12px 9px;
   } /*teste de campo de caixa*/
   .campo-caixa input::placeholder{ color:var(--txt-4); }
+  /* Autopreenchimento salvo: o navegador pinta um fundo claro por cima do campo.
+     Adiar a troca de fundo mantém o input transparente sobre --field; o texto segue o tema. */
+  .campo-caixa input:-webkit-autofill,
+  .campo-caixa input:-webkit-autofill:hover,
+  .campo-caixa input:-webkit-autofill:focus{
+    -webkit-text-fill-color:var(--txt); caret-color:var(--txt);
+    transition:background-color 0s 600000s, color 0s 600000s;
+  }
+  /* Firefox não adia o fundo: cobre com a cor já composta de --field sobre o cartão. */
+  @supports (-moz-appearance:none){
+    .campo-caixa input:-webkit-autofill{ box-shadow:0 0 0 1000px #1c1e21 inset; border-radius:0 10px 10px 0; }
+    [data-tema="claro"] .campo-caixa input:-webkit-autofill{ box-shadow:0 0 0 1000px #fefefe inset; }
+  }
   .campo-caixa.com-acao input{ padding-right:6px; }
   .btn-olho{
     flex:0 0 auto; background:transparent; border:0; cursor:pointer;
