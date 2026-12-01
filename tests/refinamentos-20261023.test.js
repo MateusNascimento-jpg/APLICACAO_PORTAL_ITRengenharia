@@ -14,14 +14,16 @@ test('o aceite confirmado atualiza as propostas do servidor sem recarregar o nav
     assert.doesNotMatch(actions,/location\.reload\(/);
 });
 
-// Substitui a regra de 23/10 ("coluna de datas por parcela"): a decisão final
-// é uma linha por contrato, com prazo contratual e sem datas de parcela.
-test('Financeiro usa colunas de contrato: condição, valor total, prazo e situação consolidada',()=>{
+// Substitui a regra de 24/10 (tabela com coluna "Situação"): desde 01/12/2026
+// cada contrato é um cartão sem a palavra "Situação"; o resumo traz valor,
+// divisão em %, quanto foi pago e o próximo passo.
+test('Financeiro: cartão de contrato com valor, divisão em %, progresso e próximo passo',()=>{
     const financeiro=src('public/assets/js/financeiro.js');
-    for (const rotulo of ['Contrato','Condição de pagamento','Valor total','Prazo para pagamento','Situação'])
-        assert.match(financeiro,new RegExp(`rotulo: '${rotulo}'`));
-    assert.doesNotMatch(financeiro,/Vencimento \/ prazo|Valor da parcela|rotulo: 'Parcela'/);
-    assert.match(financeiro,/function textoPrazo\(dias, curto\)/);
+    assert.match(financeiro,/condicaoPagamento\(contrato\) \+ \(divisao \? ' · ' \+ divisao : ''\)/);
+    assert.match(financeiro,/el\('progress', 'financeiro-progresso'\)/);
+    assert.match(financeiro,/pe\.appendChild\(linhaSituacao\(contrato, resumo\)\)/);
+    assert.doesNotMatch(financeiro,/rotulo: 'Situação'|seloSituacao|COLUNAS|Vencimento \/ prazo/);
+    assert.match(financeiro,/function textoPrazo\(dias\)/);
     assert.match(financeiro,/estado\.abertas = new Set\(\)/);
 });
 

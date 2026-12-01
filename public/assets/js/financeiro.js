@@ -1,9 +1,11 @@
 /* =========================================================================
-   FINANCEIRO — uma linha por contrato (somente consulta)
+   FINANCEIRO — um cartão por contrato (somente consulta)
    Usa somente /api/financeiro e o proxy autenticado de documentos. Nada aqui
-   decide autorização: o servidor filtra por CNPJ e consolida a situação de
-   cada contrato. Os vencimentos aparecem apenas nos detalhes dos contratos. Todo texto vindo da API entra no DOM por
-   textContent (nunca innerHTML).
+   decide autorização: o servidor filtra por CNPJ e entrega cada contrato com
+   as parcelas dele (percentual, valor, status, datas e documentos da parcela).
+   O cartão resume o contrato; "Detalhes" abre o contrato e cada parcela em
+   blocos separados. Todo texto vindo da API entra no DOM por textContent
+   (nunca innerHTML).
    Depende de portal.js: NAVEGACAO_ATUAL, ocultarViewsPortal, limparNavAtiva,
    ativarViewInicial e aplicarIcones.
    ========================================================================= */
@@ -23,35 +25,19 @@
   var TEXTO_SEM_CONTRATOS = 'Nenhum contrato disponível no momento.';
   var ESTADOS = ['disponivel', 'conferencia', 'processamento', 'vazio'];
   var TEXTO_SEM_DOCUMENTOS = 'Ainda não há documentos anexados.';
+  var TEXTO_SEM_DOCUMENTOS_NF = 'A nota fiscal e o boleto aparecem aqui depois que a NF for emitida.';
 
-  // Situação consolidada do contrato (servidor: mapper.situacaoContrato).
-  var SITUACAO = {
-    AGUARDANDO: 'Aguardando Emissão da NF',
-    A_VENCER: 'A Vencer',
-    VENCIDO: 'Vencido',
-    PAGO: 'Pago',
-    CANCELADO: 'Cancelado',
-    PREPARACAO: 'Em preparação',
-    CONFERENCIA: 'Em conferência'
-  };
-  var CLASSE_SITUACAO = {};
-  CLASSE_SITUACAO[SITUACAO.AGUARDANDO] = 'aguardando';
-  CLASSE_SITUACAO[SITUACAO.A_VENCER] = 'a-vencer';
-  CLASSE_SITUACAO[SITUACAO.VENCIDO] = 'vencido';
-  CLASSE_SITUACAO[SITUACAO.PAGO] = 'pago';
-  CLASSE_SITUACAO[SITUACAO.CANCELADO] = 'cancelado';
-  CLASSE_SITUACAO[SITUACAO.PREPARACAO] = 'preparacao';
-  CLASSE_SITUACAO[SITUACAO.CONFERENCIA] = 'revisao';
-
-  // Mesma tabela e densidade do layout original; cada linha é um CONTRATO.
-  // "valor" alinha à direita com algarismos tabulares.
-  var COLUNAS = [
-    { rotulo: 'Contrato', classe: 'contrato', valor: nomeContrato },
-    { rotulo: 'Condição de pagamento', classe: 'condicao', valor: condicaoPagamento },
-    { rotulo: 'Valor total', classe: 'valor', valor: function (c) { return moeda(c.valorTotal); }, numero: true },
-    { rotulo: 'Prazo para pagamento', classe: 'data', valor: function (c) { return textoPrazo(c.prazoPagamentoDias, true); } },
-    { rotulo: 'Situação', classe: 'situacao', selo: true }
-  ];
+  // Status de cada parcela (servidor: mapper.statusEfetivo, que já troca
+  // "A Vencer" com data passada por "Vencido") e estados de contrato sem base
+  // segura para resumo (servidor: mapper.situacaoContrato).
+  var STATUS = { AGUARDANDO: 'Aguardando Emissão da NF', A_VENCER: 'A Vencer', VENCIDO: 'Vencido', PAGO: 'Pago' };
+  var SITUACAO = { CANCELADO: 'Cancelado', CONFERENCIA: 'Em conferência' };
+  // Texto e ícone sempre juntos; a cor da classe é só apoio.
+  var VISUAL_STATUS = {};
+  VISUAL_STATUS[STATUS.PAGO] = { classe: 'pago', icone: 'circle-check' };
+  VISUAL_STATUS[STATUS.VENCIDO] = { classe: 'vencido', icone: 'clock-x' };
+  VISUAL_STATUS[STATUS.A_VENCER] = { classe: 'a-vencer', icone: 'calendar-clock' };
+  VISUAL_STATUS[STATUS.AGUARDANDO] = { classe: 'aguardando', icone: 'hourglass' };
 
   var estado = {
     dados: null,
@@ -69,15 +55,21 @@
     if (typeof valor !== 'number' || !isFinite(valor) || valor < 0) return '—';
     return formatoMoeda ? formatoMoeda.format(valor) : 'R$ ' + valor.toFixed(2).replace('.', ',');
   }
+  var formatoPercentual = null;
+  try { formatoPercentual = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 2 }); } catch (_) {}
+  // Percentual chega como fração (0,5 = 50%).
+  function percentual(fracao) {
+    if (typeof fracao !== 'number' || !isFinite(fracao) || fracao < 0 || fracao > 1) return null;
+    return formatoPercentual ? formatoPercentual.format(fracao) : Math.round(fracao * 100) + '%';
+  }
   function dataBR(iso) {
     var partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
     return partes ? partes[3] + '/' + partes[2] + '/' + partes[1] : null;
   }
   // Prazo é duração contratual (dias após a NF), nunca uma data de vencimento.
-  function textoPrazo(dias, curto) {
+  function textoPrazo(dias) {
     if (typeof dias !== 'number' || dias < 0 || dias % 1 !== 0) return '—';
-    var sufixo = curto ? ' após a NF' : ' após emissão da NF';
-    return (dias === 1 ? '1 dia' : dias + ' dias') + sufixo;
+    return (dias === 1 ? '1 dia' : dias + ' dias') + ' após a emissão da NF';
   }
   function textoTamanho(bytes) {
     if (typeof bytes !== 'number' || !isFinite(bytes) || bytes <= 0) return '';
@@ -121,12 +113,108 @@
     if (typeof aplicarIcones === 'function') aplicarIcones(raiz);
   }
 
-  function seloSituacao(contrato) {
-    var caixa = el('span', 'financeiro-situacao');
-    var situacao = contrato.situacao || SITUACAO.CONFERENCIA;
-    caixa.appendChild(el('span', 'financeiro-selo ' + (CLASSE_SITUACAO[situacao] || ''), situacao));
-    if (contrato.revisao) caixa.appendChild(el('span', 'financeiro-situacao-nota', 'Cobrança em revisão pela ITR'));
-    return caixa;
+  /* ---- Parcelas: status, resumo e esclarecimentos (sem inventar dados) ---- */
+  function parcelasDe(contrato) {
+    return (Array.isArray(contrato.parcelas) ? contrato.parcelas : []).filter(function (p) {
+      return p && typeof p === 'object' && Object.prototype.hasOwnProperty.call(VISUAL_STATUS, p.status);
+    });
+  }
+  function nomeParcela(parcela) {
+    return parcela.identificacao || 'Parcela não identificada';
+  }
+  function textoStatusParcela(parcela) {
+    var vencimento = dataBR(parcela.vencimento);
+    if (parcela.status === STATUS.PAGO) {
+      var pagoEm = dataBR(parcela.dataPagamento);
+      return pagoEm ? 'Pago em ' + pagoEm : 'Pago';
+    }
+    if (parcela.status === STATUS.VENCIDO) return vencimento ? 'Vencida em ' + vencimento : 'Vencida';
+    if (parcela.status === STATUS.A_VENCER) {
+      if (!vencimento) return 'A vencer';
+      return parcela.vencimento === estado.dados.hoje ? 'Vence hoje (' + vencimento + ')' : 'Vence em ' + vencimento;
+    }
+    return 'Aguardando emissão da NF';
+  }
+  function seloStatus(parcela) {
+    var visual = VISUAL_STATUS[parcela.status];
+    var selo = el('span', 'financeiro-selo ' + visual.classe);
+    selo.appendChild(icone(visual.icone));
+    selo.appendChild(el('span', null, textoStatusParcela(parcela)));
+    return selo;
+  }
+  // De onde vem o vencimento: data de emissão da NF + prazo do contrato.
+  function notaParcela(parcela, prazo) {
+    var dias = typeof prazo === 'number' && prazo >= 0 && prazo % 1 === 0 ? (prazo === 1 ? '1 dia' : prazo + ' dias') : null;
+    if (parcela.status === STATUS.AGUARDANDO) return dias ? 'Vence ' + dias + ' após a emissão da NF.' : null;
+    var emissao = dataBR(parcela.dataEmissaoNf);
+    if (!emissao) return null;
+    return 'NF emitida em ' + emissao + (dias ? ' · prazo de ' + dias : '');
+  }
+  // Soma um campo numérico; null quando falta em alguma parcela.
+  function somar(parcelas, campo) {
+    var total = 0;
+    for (var i = 0; i < parcelas.length; i += 1) {
+      var valor = parcelas[i][campo];
+      if (typeof valor !== 'number' || !isFinite(valor)) return null;
+      total += valor;
+    }
+    return Math.round(total * 10000) / 10000;
+  }
+  // "Pago" vem do status e do valor de cada parcela: nunca do valor pago (que
+  // pode ter retenção de impostos) nem dos totais do Airtable.
+  function resumoParcelas(contrato) {
+    var parcelas = parcelasDe(contrato);
+    var pagas = parcelas.filter(function (p) { return p.status === STATUS.PAGO; });
+    var valorPago = somar(pagas, 'valor');
+    var fracao = somar(parcelas, 'percentual') === 1 ? somar(pagas, 'percentual') : null;
+    if (fracao === null && valorPago !== null && typeof contrato.valorTotal === 'number' && contrato.valorTotal > 0) {
+      fracao = Math.min(1, valorPago / contrato.valorTotal);
+    }
+    return {
+      total: parcelas.length,
+      pagas: pagas.length,
+      valorPago: valorPago,
+      fracao: fracao,
+      vencidas: parcelas.filter(function (p) { return p.status === STATUS.VENCIDO; }),
+      proxima: parcelas.filter(function (p) { return p.status === STATUS.A_VENCER || p.status === STATUS.AGUARDANDO; })[0] || null
+    };
+  }
+  // "50% + 50%" na ordem das parcelas; só quando todas têm percentual.
+  function divisaoPercentual(contrato) {
+    var textos = parcelasDe(contrato).map(function (p) { return percentual(p.percentual); });
+    return textos.length && textos.every(Boolean) ? textos.join(' + ') : null;
+  }
+  function inicioMinusculo(texto) {
+    return texto.charAt(0).toLowerCase() + texto.slice(1);
+  }
+  // Linha do cartão: fatos no lugar de uma palavra de "Situação".
+  function linhaSituacao(contrato, resumo) {
+    var classe = 'pago';
+    var nomeIcone = 'circle-check';
+    var texto = 'Todas as parcelas pagas';
+    if (contrato.situacao === SITUACAO.CANCELADO) {
+      classe = 'cancelado'; nomeIcone = 'circle-x';
+      texto = 'Contrato cancelado' + (contrato.revisao ? ' · cobrança em revisão pela ITR' : '');
+    } else if (contrato.situacao === SITUACAO.CONFERENCIA) {
+      classe = 'revisao'; nomeIcone = 'clipboard-text'; texto = 'Informações em conferência pela ITR';
+    } else if (!resumo.total) {
+      classe = 'aguardando'; nomeIcone = 'hourglass'; texto = 'Parcelas em preparação pela ITR';
+    } else if (resumo.vencidas.length) {
+      classe = 'vencido'; nomeIcone = 'clock-x';
+      texto = resumo.vencidas.length === 1
+        ? nomeParcela(resumo.vencidas[0]) + ' ' + inicioMinusculo(textoStatusParcela(resumo.vencidas[0]))
+        : resumo.vencidas.length + ' parcelas vencidas';
+    } else if (resumo.proxima) {
+      var p = resumo.proxima;
+      classe = VISUAL_STATUS[p.status].classe; nomeIcone = VISUAL_STATUS[p.status].icone;
+      texto = p.status === STATUS.A_VENCER && dataBR(p.vencimento)
+        ? 'Próximo vencimento: ' + nomeParcela(p) + ' · ' + (p.vencimento === estado.dados.hoje ? 'hoje, ' : '') + dataBR(p.vencimento)
+        : 'Próxima parcela: ' + nomeParcela(p) + ' · ' + inicioMinusculo(textoStatusParcela(p));
+    }
+    var linha = el('p', 'financeiro-contrato-situacao ' + classe);
+    linha.appendChild(icone(nomeIcone));
+    linha.appendChild(el('span', null, texto));
+    return linha;
   }
 
   /* ---- Documentos: somente o proxy autenticado, montado a partir de IDs ---- */
@@ -140,9 +228,12 @@
     if (!/^rec[A-Za-z0-9]{14}$/.test(doc.registroId || '') || !/^att[A-Za-z0-9]{14}$/.test(doc.anexoId || '')) return null;
     return '/api/financeiro/documentos/' + encodeURIComponent(doc.tipo) + '/' + encodeURIComponent(doc.registroId) + '/' + encodeURIComponent(doc.anexoId);
   }
-  function listaDocumentos(documentos) {
+  // opcoes: contexto (complementa o nome acessível), quitado (boleto de parcela
+  // paga fica em segundo plano), vazio (texto sem documentos), semTitulo.
+  function listaDocumentos(documentos, opcoes) {
+    opcoes = opcoes || {};
     var bloco = el('div', 'financeiro-documentos');
-    bloco.appendChild(el('h3', 'financeiro-documentos-titulo', 'Documentos'));
+    if (!opcoes.semTitulo) bloco.appendChild(el('h5', 'financeiro-documentos-titulo', 'Documentos'));
     var vistos = new Set();
     var ordem = {'proposta-aceita': 0, proposta: 0, comprovante: 1, nfse: 2, boleto: 3};
     var validos = documentos.filter(function (doc) {
@@ -153,17 +244,18 @@
       return true;
     }).sort(function (a, b) { return (ordem[a.tipo] ?? 9) - (ordem[b.tipo] ?? 9); });
     if (!validos.length) {
-      bloco.appendChild(el('p', 'financeiro-documentos-vazio', TEXTO_SEM_DOCUMENTOS));
+      bloco.appendChild(el('p', 'financeiro-documentos-vazio', opcoes.vazio || TEXTO_SEM_DOCUMENTOS));
       return bloco;
     }
     var lista = el('ul', 'financeiro-documentos-lista');
     validos.forEach(function (doc) {
-      var item = el('li', 'financeiro-documento');
+      var quitado = Boolean(opcoes.quitado) && doc.tipo === 'boleto';
+      var item = el('li', 'financeiro-documento' + (quitado ? ' quitado' : ''));
       var marca = el('span', 'financeiro-documento-icone');
       marca.appendChild(icone(TIPOS_DOCUMENTO[doc.tipo]));
       item.appendChild(marca);
       var textos = el('span', 'financeiro-documento-textos');
-      textos.appendChild(el('strong', null, doc.rotulo || 'Documento'));
+      textos.appendChild(el('strong', null, (doc.rotulo || 'Documento') + (quitado ? ' · parcela paga' : '')));
       var nome = el('span', 'financeiro-documento-nome', doc.nome || '');
       nome.title = doc.nome || '';
       textos.appendChild(nome);
@@ -173,16 +265,17 @@
       var link = el('a', 'financeiro-documento-acao');
       link.href = urlDocumento(doc);
       link.rel = 'noopener noreferrer';
+      var alvo = (doc.rotulo || 'documento') + (opcoes.contexto ? ' ' + opcoes.contexto : '') + ': ' + (doc.nome || '');
       if (doc.visualizavel) {
         link.target = '_blank';
         link.appendChild(icone('external-link'));
         link.appendChild(document.createTextNode('Abrir'));
-        link.setAttribute('aria-label', 'Abrir ' + (doc.rotulo || 'documento') + ': ' + (doc.nome || ''));
+        link.setAttribute('aria-label', 'Abrir ' + alvo);
       } else {
         link.setAttribute('download', '');
         link.appendChild(icone('download'));
         link.appendChild(document.createTextNode('Baixar'));
-        link.setAttribute('aria-label', 'Baixar ' + (doc.rotulo || 'documento') + ': ' + (doc.nome || ''));
+        link.setAttribute('aria-label', 'Baixar ' + alvo);
       }
       item.appendChild(link);
       lista.appendChild(item);
@@ -191,46 +284,61 @@
     return bloco;
   }
 
-  /* ---- Detalhes expandidos (inline, sem modal): dados gerais e vencimentos ---- */
-  function itemDetalhe(grade, rotulo, valor, nota) {
+  /* ---- Detalhes (inline, sem modal): o contrato e cada parcela em blocos separados ---- */
+  function itemDetalhe(grade, rotulo, valor) {
     var item = el('div', 'financeiro-detalhe-item');
     item.appendChild(el('dt', null, rotulo));
-    var dd = el('dd', null, valor);
-    if (nota) dd.appendChild(el('span', 'financeiro-detalhe-nota', nota));
-    item.appendChild(dd);
+    item.appendChild(el('dd', null, valor));
     grade.appendChild(item);
+  }
+  // Cada parcela com percentual, valor, status e os próprios documentos.
+  function cartaoParcela(parcela, contrato) {
+    var item = el('li', 'financeiro-parcela ' + VISUAL_STATUS[parcela.status].classe);
+    var cabeca = el('div', 'financeiro-parcela-cabeca');
+    cabeca.appendChild(el('h5', 'financeiro-parcela-nome', nomeParcela(parcela)));
+    var pct = percentual(parcela.percentual);
+    if (pct) cabeca.appendChild(el('span', 'financeiro-parcela-percentual', pct));
+    cabeca.appendChild(el('strong', 'financeiro-parcela-valor financeiro-num', moeda(parcela.valor)));
+    item.appendChild(cabeca);
+    item.appendChild(seloStatus(parcela));
+    var nota = notaParcela(parcela, contrato.prazoPagamentoDias);
+    if (nota) item.appendChild(el('p', 'financeiro-parcela-nota', nota));
+    item.appendChild(listaDocumentos(Array.isArray(parcela.documentos) ? parcela.documentos : [], {
+      contexto: 'da ' + nomeParcela(parcela),
+      quitado: parcela.status === STATUS.PAGO,
+      vazio: parcela.status === STATUS.AGUARDANDO ? TEXTO_SEM_DOCUMENTOS_NF : TEXTO_SEM_DOCUMENTOS,
+      semTitulo: true
+    }));
+    return item;
   }
   function detalhesContrato(contrato) {
     var caixa = el('div', 'financeiro-detalhe');
     if (contrato.revisao) {
       caixa.appendChild(el('p', 'financeiro-detalhe-alerta', 'Este contrato foi cancelado e possui cobrança em revisão pela ITR.'));
     }
+    // Contrato: só o que o cartão não mostra, mais os documentos do contrato.
+    var secaoContrato = el('div', 'financeiro-secao');
+    secaoContrato.appendChild(el('h4', 'financeiro-secao-titulo', 'Contrato'));
+    var corpo = el('div', 'financeiro-secao-contrato');
     var grade = el('dl', 'financeiro-detalhe-grade');
-    var numero = contrato.proposta && contrato.proposta.numero;
-    itemDetalhe(grade, 'Contrato', nomeContrato(contrato));
-    itemDetalhe(grade, 'Proposta', numero ? 'Proposta ' + numero : '—');
-    itemDetalhe(grade, 'Situação do contrato', contrato.status || '—');
-    itemDetalhe(grade, 'Condição de pagamento', condicaoPagamento(contrato));
+    itemDetalhe(grade, 'Status do contrato', contrato.status || '—');
     itemDetalhe(grade, 'Prazo para pagamento', textoPrazo(contrato.prazoPagamentoDias));
-    itemDetalhe(grade, 'Valor total', moeda(contrato.valorTotal));
-    var vencimentos = el('div', 'financeiro-vencimentos');
-    vencimentos.appendChild(el('h3', 'financeiro-documentos-titulo', 'Vencimentos das parcelas'));
-    var lista = el('ul', 'financeiro-vencimentos-lista');
-    var parcelas = Array.isArray(contrato.parcelas) ? contrato.parcelas : [];
-    parcelas.forEach(function (parcela) {
-      if (!parcela || typeof parcela !== 'object') return;
-      var item = el('li', 'financeiro-vencimento');
-      item.appendChild(el('strong', null, parcela.identificacao || 'Parcela não identificada'));
-      item.appendChild(el('span', null, dataBR(parcela.vencimento) || 'Vencimento não informado'));
-      lista.appendChild(item);
-    });
-    if (parcelas.length) vencimentos.appendChild(lista);
-    else vencimentos.appendChild(el('p', 'financeiro-detalhe-nota-bloco', 'Nenhum vencimento de parcela disponível.'));
-    var gerais = el('div', 'financeiro-detalhe-gerais');
-    gerais.appendChild(grade);
-    gerais.appendChild(vencimentos);
-    caixa.appendChild(gerais);
-    caixa.appendChild(listaDocumentos(contrato.documentos || []));
+    corpo.appendChild(grade);
+    corpo.appendChild(listaDocumentos(contrato.documentos || [], { contexto: 'do contrato ' + nomeContrato(contrato) }));
+    secaoContrato.appendChild(corpo);
+    caixa.appendChild(secaoContrato);
+
+    var secaoParcelas = el('div', 'financeiro-secao');
+    secaoParcelas.appendChild(el('h4', 'financeiro-secao-titulo', 'Parcelas'));
+    var parcelas = parcelasDe(contrato);
+    if (parcelas.length) {
+      var lista = el('ul', 'financeiro-parcelas');
+      parcelas.forEach(function (parcela) { lista.appendChild(cartaoParcela(parcela, contrato)); });
+      secaoParcelas.appendChild(lista);
+    } else {
+      secaoParcelas.appendChild(el('p', 'financeiro-detalhe-nota-bloco', 'As parcelas aparecem aqui assim que a ITR cadastrá-las.'));
+    }
+    caixa.appendChild(secaoParcelas);
     return caixa;
   }
 
@@ -245,17 +353,7 @@
     return [c.nome, c.proposta && c.proposta.numero];
   }
 
-  /* ---- Tabela ---- */
-  function classeCelula(coluna) {
-    return 'fin-c-' + coluna.classe + (coluna.numero ? ' financeiro-num' : '');
-  }
-  function celula(coluna, contrato) {
-    var td = el('td', classeCelula(coluna));
-    td.setAttribute('data-rotulo', coluna.rotulo);
-    if (coluna.selo) td.appendChild(seloSituacao(contrato));
-    else td.textContent = coluna.valor(contrato);
-    return td;
-  }
+  /* ---- Cartões de contrato ---- */
   function botaoDetalhes(id, rotulo) {
     var b = botao('financeiro-detalhes-btn', null, 'detalhes');
     b.setAttribute('aria-expanded', estado.abertas.has(id) ? 'true' : 'false');
@@ -266,52 +364,64 @@
     b.appendChild(icone('chevron-down'));
     return b;
   }
-  // Uma linha de resumo + uma linha de detalhes (oculta até "Detalhes").
-  function linhasContrato(contrato) {
+  // Cartão geral (sem a palavra "Situação"): contrato, valor e divisão em %,
+  // quanto já foi pago e o próximo passo. "Detalhes" abre contrato e parcelas.
+  function cartaoContrato(contrato) {
     var id = contrato.id;
-    var aberta = estado.abertas.has(id);
-    var tr = el('tr', 'financeiro-linha' + (aberta ? ' aberta' : ''));
-    tr.setAttribute('data-id', id);
-    COLUNAS.forEach(function (coluna) { tr.appendChild(celula(coluna, contrato)); });
-    var acao = el('td', 'financeiro-acao');
-    acao.appendChild(botaoDetalhes(id, nomeContrato(contrato).slice(0, 120)));
-    tr.appendChild(acao);
+    var aberto = estado.abertas.has(id);
+    var item = el('li', 'financeiro-contrato' + (aberto ? ' aberto' : ''));
+    item.setAttribute('data-id', id);
+    var resumo = resumoParcelas(contrato);
 
-    var trDetalhe = el('tr', 'financeiro-detalhe-linha');
-    trDetalhe.id = 'fin-det-' + id;
-    trDetalhe.hidden = !aberta;
-    var td = el('td');
-    td.colSpan = COLUNAS.length + 1;
-    td.appendChild(detalhesContrato(contrato));
-    trDetalhe.appendChild(td);
-    return [tr, trDetalhe];
+    var topo = el('div', 'financeiro-contrato-resumo');
+    var cabeca = el('div', 'financeiro-contrato-cabeca');
+    var identidade = el('div', 'financeiro-contrato-identidade');
+    identidade.appendChild(el('h3', 'financeiro-contrato-nome', nomeContrato(contrato)));
+    var meta = [];
+    if (contrato.proposta && contrato.proposta.numero) meta.push('Proposta ' + contrato.proposta.numero);
+    if (dataBR(contrato.dataAssinatura)) meta.push('Assinado em ' + dataBR(contrato.dataAssinatura));
+    if (meta.length) identidade.appendChild(el('p', 'financeiro-contrato-meta', meta.join(' · ')));
+    cabeca.appendChild(identidade);
+    var total = el('div', 'financeiro-contrato-total');
+    total.appendChild(el('strong', 'financeiro-num', moeda(contrato.valorTotal)));
+    var divisao = divisaoPercentual(contrato);
+    total.appendChild(el('span', null, condicaoPagamento(contrato) + (divisao ? ' · ' + divisao : '')));
+    cabeca.appendChild(total);
+    topo.appendChild(cabeca);
+
+    // Progresso só com base segura (contrato ativo com parcelas conferidas).
+    if (resumo.total && contrato.situacao !== SITUACAO.CANCELADO && contrato.situacao !== SITUACAO.CONFERENCIA) {
+      var progresso = el('div', 'financeiro-contrato-progresso');
+      var barra = el('progress', 'financeiro-progresso');
+      barra.setAttribute('max', '100');
+      barra.setAttribute('value', String(Math.round(100 * (resumo.fracao !== null ? resumo.fracao : resumo.pagas / resumo.total))));
+      barra.setAttribute('aria-hidden', 'true');
+      progresso.appendChild(barra);
+      var texto = 'Nenhuma parcela paga ainda';
+      if (resumo.pagas) {
+        texto = resumo.pagas + ' de ' + resumo.total + (resumo.total === 1 ? ' parcela paga' : ' parcelas pagas');
+        if (resumo.valorPago !== null && typeof contrato.valorTotal === 'number') {
+          texto += ' · ' + moeda(resumo.valorPago) + ' de ' + moeda(contrato.valorTotal);
+        }
+        if (resumo.fracao !== null) texto += ' (' + percentual(resumo.fracao) + ')';
+      }
+      progresso.appendChild(el('p', 'financeiro-progresso-texto', texto));
+      topo.appendChild(progresso);
+    }
+
+    var pe = el('div', 'financeiro-contrato-pe');
+    pe.appendChild(linhaSituacao(contrato, resumo));
+    pe.appendChild(botaoDetalhes(id, nomeContrato(contrato).slice(0, 120)));
+    topo.appendChild(pe);
+    item.appendChild(topo);
+
+    var detalhe = detalhesContrato(contrato);
+    detalhe.id = 'fin-det-' + id;
+    detalhe.hidden = !aberto;
+    item.appendChild(detalhe);
+    return item;
   }
-  function cabecalhoTabela() {
-    var thead = el('thead');
-    var tr = el('tr');
-    COLUNAS.forEach(function (coluna) {
-      var th = el('th', coluna.numero ? 'financeiro-num' : null, coluna.rotulo);
-      th.scope = 'col';
-      tr.appendChild(th);
-    });
-    var acao = el('th', 'financeiro-acao');
-    acao.scope = 'col';
-    acao.appendChild(el('span', 'visualmente-oculto', 'Detalhes'));
-    tr.appendChild(acao);
-    thead.appendChild(tr);
-    return thead;
-  }
-  function separadorContratos() {
-    var separador = el('tr', 'financeiro-separador-contratos');
-    separador.setAttribute('aria-hidden', 'true');
-    var espaco = el('td');
-    espaco.colSpan = COLUNAS.length + 1;
-    separador.appendChild(espaco);
-    return separador;
-  }
-  // Tabela original: uma linha por CONTRATO, Detalhes embutidos e um pequeno
-  // respiro entre contratos. Sem abas, cartões ou listas de parcelas.
-  function renderizarTabela() {
+  function renderizarContratos() {
     var area = $('financeiroTabela');
     area.replaceChildren();
     var contratos = (estado.dados.contratos || []).filter(function (c) {
@@ -322,17 +432,9 @@
         ? 'Nenhum contrato encontrado para esta busca.' : TEXTO_SEM_CONTRATOS));
       return;
     }
-    var tabela = el('table', 'financeiro-tabela-dados financeiro-lista-unica');
-    tabela.appendChild(el('caption', 'visualmente-oculto', 'Contratos da sua empresa'));
-    tabela.appendChild(cabecalhoTabela());
-    var corpo = el('tbody');
-    contratos.forEach(function (contrato, indice) {
-      if (indice > 0) corpo.appendChild(separadorContratos());
-      var par = linhasContrato(contrato);
-      corpo.append(par[0], par[1]);
-    });
-    tabela.appendChild(corpo);
-    area.appendChild(tabela);
+    var lista = el('ul', 'financeiro-contratos');
+    contratos.forEach(function (contrato) { lista.appendChild(cartaoContrato(contrato)); });
+    area.appendChild(lista);
     converterIcones(area);
   }
 
@@ -342,13 +444,12 @@
     else estado.abertas.add(id);
     var detalhe = $('fin-det-' + id);
     if (detalhe) detalhe.hidden = aberto;
-    var botoes = $('financeiroTabela').querySelectorAll('.financeiro-detalhes-btn');
-    Array.prototype.forEach.call(botoes, function (b) {
+    var area = $('financeiroTabela');
+    Array.prototype.forEach.call(area.querySelectorAll('.financeiro-detalhes-btn'), function (b) {
       if (b.getAttribute('data-id') === id) b.setAttribute('aria-expanded', aberto ? 'false' : 'true');
     });
-    var linhas = $('financeiroTabela').querySelectorAll('tr.financeiro-linha');
-    Array.prototype.forEach.call(linhas, function(tr) {
-      if(tr.getAttribute('data-id') === id) tr.classList.toggle('aberta', !aberto);
+    Array.prototype.forEach.call(area.querySelectorAll('li.financeiro-contrato'), function (li) {
+      if (li.getAttribute('data-id') === id) li.classList.toggle('aberto', !aberto);
     });
   }
 
@@ -474,7 +575,7 @@
     // Contratos começam recolhidos; "Detalhes" expande cada um.
     estado.abertas = new Set();
     $('financeiroTabela').hidden = false;
-    renderizarTabela();
+    renderizarContratos();
   }
 
   /* ---- Carregamento (sem polling e sem cache; nova consulta a cada abertura ou ação) ---- */
@@ -531,19 +632,20 @@
   /* ---- Eventos ---- */
   nav.addEventListener('click', ativarViewFinanceiro);
 
-  // Clique na linha também expande; links e botões internos mantêm o próprio comportamento.
+  // Clique no resumo do cartão também expande; links e botões mantêm o próprio comportamento.
   $('financeiroTabela').addEventListener('click', function (e) {
     var b = e.target.closest('.financeiro-detalhes-btn');
     if (b) { alternarDetalhe(b.getAttribute('data-id')); return; }
     if (e.target.closest('a, button, input, select, textarea')) return;
-    var linha = e.target.closest('tr.financeiro-linha');
-    if (linha) alternarDetalhe(linha.getAttribute('data-id'));
+    var resumo = e.target.closest('.financeiro-contrato-resumo');
+    var cartao = resumo && resumo.closest('li.financeiro-contrato');
+    if (cartao) alternarDetalhe(cartao.getAttribute('data-id'));
   });
 
   $('financeiroBusca').addEventListener('input', function () {
     estado.busca = this.value.slice(0, 60);
     if (!estado.dados) return;
-    renderizarTabela();
+    renderizarContratos();
   });
 
   $('financeiroEstado').addEventListener('click', function (e) {

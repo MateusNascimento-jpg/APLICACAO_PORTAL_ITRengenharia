@@ -83,7 +83,8 @@ test('cancelamento ou status inválido revoga URLs antigas de NFSe e boleto', as
         base.registro(S.TABELAS.NOTAS_FISCAIS, IDS.nfA1).fields[S.NOTAS_FISCAIS.STATUS_PAGAMENTO] = status;
         const painel = await (await get('/api/financeiro')).json();
         assert.ok(!painel.contratos.flatMap(c => c.parcelas).some(p => p.identificacao === 'Parcela de Entrada'));
-        assert.ok(!painel.contratos.flatMap(c => c.documentos).some(d => d.registroId === IDS.nfA1));
+        assert.ok(!painel.contratos.flatMap(c => [...c.documentos, ...c.parcelas.flatMap(p => p.documentos)])
+            .some(d => d.registroId === IDS.nfA1));
         for (const [tipo, anexo] of [['nfse', ANEXOS.nfseA1.id], ['boleto', ANEXOS.boletoA1.id]]) {
             const res = await documento(tipo, IDS.nfA1, anexo);
             assert.equal(res.status, 404, `${tipo}: ${status}`);

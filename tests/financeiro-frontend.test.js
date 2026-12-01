@@ -20,13 +20,23 @@ const js = read('public/assets/js/financeiro.js');
 const portal = read('public/assets/js/portal.js');
 const css = read('public/assets/css/financeiro.css');
 
-test('vencimentos em duas colunas usam os temas existentes e adaptam para celular', () => {
-    assert.match(css, /\.financeiro-vencimentos-lista\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
-    assert.match(css, /@container financeiro \(max-width: 600px\)\s*\{\s*\.financeiro-vencimentos-lista\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
-    assert.match(css, /\.financeiro-vencimento strong\s*\{[^}]*var\(--txt-3\)/);
-    assert.match(css, /\.financeiro-vencimento span\s*\{[^}]*var\(--txt-2\)/);
-    assert.match(js, /dataBR\(parcela\.vencimento\) \|\| 'Vencimento não informado'/);
-    assert.ok(js.indexOf('gerais.appendChild(grade)') < js.indexOf('gerais.appendChild(vencimentos)'));
+test('parcelas: cartão próprio com %, valor, status com ícone e documentos da própria parcela', () => {
+    assert.match(css, /\.financeiro-parcelas \{[^}]*grid-template-columns: repeat\(auto-fill, minmax\(min\(100%, max\(280px, calc\(\(100% - 12px\) \/ 2\)\)\), 1fr\)\)/,
+        'no máximo duas colunas, uma no celular');
+    assert.match(css, /\.financeiro-parcela-percentual \{[^}]*var\(--azul-link\)/);
+    assert.match(js, /cabeca\.appendChild\(el\('span', 'financeiro-parcela-percentual', pct\)\)/);
+    assert.match(js, /selo\.appendChild\(icone\(visual\.icone\)\)/, 'status nunca só por cor');
+    assert.match(js, /quitado: parcela\.status === STATUS\.PAGO/);
+    assert.doesNotMatch(js, /Vencimento não informado/, 'parcela sem NF explica o prazo em vez de parecer erro');
+    assert.match(js, /'Vence ' \+ dias \+ ' após a emissão da NF\.'/);
+    assert.ok(js.indexOf("'Contrato')") < js.indexOf("'Parcelas')"), 'contrato antes das parcelas');
+});
+
+test('CSS do Financeiro: tokens no lugar de cores fixas e nenhum texto abaixo de 12px', () => {
+    const painel = css.slice(0, css.indexOf('/* ---- Página de erro de documento'));
+    assert.doesNotMatch(painel.replace(/--fin-azul-rgb:[^;]+;/, ''), /rgba?\(\s*\d|#[0-9a-f]{3,6}\b/i, 'cores do painel vêm de tokens');
+    for (const [, tamanho] of painel.matchAll(/font-size:\s*([\d.]+)px/g)) assert.ok(Number(tamanho) >= 12, `${tamanho}px`);
+    assert.match(css, /--fin-texto-xs: 12px;/);
 });
 
 test('portal.html: menu e painel ocultos por padrão, sem abas e scripts na ordem correta', () => {

@@ -1,8 +1,9 @@
 'use strict';
 
-// Decisão final (handoff 24/10, ADR-002/003): a tabela original lista UM
-// contrato por linha. Estes contratos estáticos impedem a volta da tabela por
-// parcela; o comportamento é exercitado em financeiro-contrato-unico.test.js.
+// Decisão de 01/12/2026 (substitui a tabela de 24/10, ADR-002/003): UM cartão
+// por contrato; parcelas só dentro de "Detalhes", cada uma no próprio cartão.
+// Estes contratos estáticos impedem a volta da tabela por parcela; o
+// comportamento é exercitado em financeiro-contrato-unico.test.js.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -10,17 +11,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const read = p => fs.readFileSync(path.join(__dirname, '..', p), 'utf8').replace(/\r\n/g, '\n');
 
-test('Financeiro: tabela original por contrato, sem filtros, cartões ou parcelas', () => {
+test('Financeiro: um cartão por contrato, sem abas ou filtros; parcelas só dentro de Detalhes', () => {
     const js = read('public/assets/js/financeiro.js');
     const css = read('public/assets/css/financeiro.css');
-    assert.match(js, /financeiro-tabela-dados financeiro-lista-unica/);
-    assert.match(js, /cabecalhoTabela\(\)/);
-    assert.match(js, /contratos\.forEach\(function \(contrato, indice\) \{\s*if \(indice > 0\) corpo\.appendChild\(separadorContratos\(\)\);\s*var par = linhasContrato\(contrato\);/);
+    assert.match(js, /contratos\.forEach\(function \(contrato\) \{ lista\.appendChild\(cartaoContrato\(contrato\)\); \}\);/);
     assert.match(js, /estado\.abertas = new Set\(\);/, 'Detalhes começam recolhidos');
+    assert.match(js, /detalhe\.hidden = !aberto;/);
     assert.doesNotMatch(js, /linhasFatura|detalhesFatura|dados\.faturas|financeiroAbas/);
-    assert.doesNotMatch(js, /financeiro-contrato-cabecalho|financeiro-parcelas|el\('section'/, 'sem cartões ou subtabelas por contrato');
-    assert.match(css, /\.financeiro-lista-unica \.financeiro-separador-contratos > td \{\s*height: 14px;/);
-    assert.doesNotMatch(css, /\.financeiro-aba\b|fin-c-parcela/);
+    assert.doesNotMatch(js, /el\('table'|el\('tr'|financeiro-separador-contratos/, 'sem a tabela antiga');
+    assert.match(css, /\.financeiro-parcelas \{[^}]*grid-template-columns: repeat\(auto-fill/);
+    assert.doesNotMatch(css, /\.financeiro-aba\b|fin-c-/);
 });
 
 test('Proposta aceita mostra versão preservada + comprovante em uma única seção', () => {

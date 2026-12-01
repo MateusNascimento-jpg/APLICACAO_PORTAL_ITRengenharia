@@ -39,7 +39,7 @@ test('identificação explícita: entrada, única, número e ambiguidades sem in
     ]) assert.equal(M.identificarParcela(entrada), esperado, String(entrada));
 });
 
-test('parcelas públicas mínimas e documentos associados à fatura, sem IDs novos', async () => {
+test('parcelas públicas: identificação, %, valor, status, datas e documentos da própria fatura', async () => {
     const { criarBaseFicticia, IDS, CNPJ_A } = require('./helpers/financeiro-fixtures');
     const { createFinanceiroService } = require('../lib/financeiro/service');
     const base = criarBaseFicticia();
@@ -50,12 +50,15 @@ test('parcelas públicas mínimas e documentos associados à fatura, sem IDs nov
     const contrato = painel.contratos.find(c => c.id === IDS.contA1);
     assert.ok(contrato.parcelas.some(p => p.identificacao === 'Parcela de Entrada' && p.vencimento === null));
     assert.equal(contrato.parcelas.length, 4, 'cancelada excluída; parcela sem anexo permanece');
+    assert.deepEqual(contrato.documentos.map(d => d.tipo), ['proposta'], 'NFSe e boleto não ficam soltos no contrato');
     for (const c of painel.contratos) for (const parcela of c.parcelas) {
-        assert.deepEqual(Object.keys(parcela).sort(), ['identificacao', 'vencimento']);
-    }
-    for (const doc of contrato.documentos.filter(d => d.tipo === 'nfse' || d.tipo === 'boleto')) {
-        const origem = base.registro(S.TABELAS.NOTAS_FISCAIS, doc.registroId);
-        assert.equal(doc.rotulo, S.TIPOS_DOCUMENTO[doc.tipo].rotulo + ' - ' + M.identificarParcela(origem.fields[S.NOTAS_FISCAIS.PARCELA]));
+        assert.deepEqual(Object.keys(parcela).sort(),
+            ['dataEmissaoNf', 'dataPagamento', 'documentos', 'identificacao', 'percentual', 'status', 'valor', 'vencimento']);
+        for (const doc of parcela.documentos) {
+            const origem = base.registro(S.TABELAS.NOTAS_FISCAIS, doc.registroId);
+            assert.equal(M.identificarParcela(origem.fields[S.NOTAS_FISCAIS.PARCELA]), parcela.identificacao, 'documento vem da própria parcela');
+            assert.equal(doc.rotulo, S.TIPOS_DOCUMENTO[doc.tipo].rotulo);
+        }
     }
     const recusada = base.registro(S.TABELAS.NOTAS_FISCAIS, IDS.nfA1);
     recusada.fields[S.NOTAS_FISCAIS.CONTRATO] = [IDS.contB1];
@@ -177,7 +180,7 @@ test('situação consolidada: status do contrato só decide cancelamento e ausê
     assert.equal(com(C.CONCLUIDO, F.PAGO).situacao, SIT.PAGO);
 });
 
-test('painel público: um item por contrato, sem URLs, IDs de cliente nem valores individuais', () => {
+test('painel público: um item por contrato, sem URLs, IDs de cliente nem valor pago', () => {
     const anexoNf = { id: aid('Nf'), nome: 'NFSe.pdf', mime: 'application/pdf', tamanho: 5, url: 'https://v5.airtableusercontent.com/segredo' };
     const anexoProp = { id: aid('Prop'), nome: 'Proposta.pdf', mime: 'application/pdf', tamanho: 5, url: 'https://dl.airtable.com/segredo' };
     const p1 = proposta(rid('P1'), { anexos: [anexoProp], contratoIds: [rid('C1')], valor: 9000, formaPagamento: 'Entrada + parcela final' });
@@ -200,17 +203,20 @@ test('painel público: um item por contrato, sem URLs, IDs de cliente nem valore
     assert.doesNotMatch(json, new RegExp(rid('Cli')));
     assert.doesNotMatch(json, /"faturas"|"parcela"|valorParcela|valorPago/);
     assert.equal(painel.estado, 'disponivel');
+    assert.equal(painel.hoje, '2026-10-19');
     assert.deepEqual(painel.contratos.map(c => c.id), [ativo.id, semFaturas.id]);
     const publico = painel.contratos[0];
-    assert.deepEqual(Object.keys(publico).sort(), ['documentos', 'id', 'nome', 'parcelas', 'prazoPagamentoDias', 'proposta', 'revisao', 'situacao', 'status', 'valorTotal']);
+    assert.deepEqual(Object.keys(publico).sort(), ['dataAssinatura', 'documentos', 'id', 'nome', 'parcelas', 'prazoPagamentoDias', 'proposta', 'revisao', 'situacao', 'status', 'valorTotal']);
     assert.equal(publico.situacao, SIT.A_VENCER);
     assert.equal(publico.valorTotal, 9000, 'valor total = Valor da Proposta, não soma/parcela');
     assert.equal(publico.prazoPagamentoDias, 30);
-    assert.deepEqual(publico.documentos.map(d => d.tipo), ['proposta', 'nfse'], 'NFSe de parcela cancelada não é listada');
-    assert.deepEqual(publico.documentos[1], {
-        tipo: 'nfse', rotulo: 'NFSe - Parcela não identificada', registroId: rid('F1'), anexoId: aid('Nf'),
+    assert.deepEqual(publico.documentos.map(d => d.tipo), ['proposta']);
+    assert.deepEqual(publico.parcelas.map(p => p.status), [F.PAGO, F.A_VENCER], 'parcela cancelada não é listada');
+    assert.deepEqual(publico.parcelas[0].documentos, [{
+        tipo: 'nfse', rotulo: 'Nota fiscal', registroId: rid('F1'), anexoId: aid('Nf'),
         nome: 'NFSe.pdf', mime: 'application/pdf', tamanho: 5, visualizavel: true,
-    });
+    }]);
+    assert.equal(publico.parcelas[1].valor, 3000);
     assert.equal(painel.contratos[1].situacao, SIT.EM_PREPARACAO, 'contrato válido sem NF ainda aparece');
     assert.equal(painel.contratos[1].valorTotal, null, 'sem valor confiável: null (exibido como —)');
     assert.deepEqual(painel.pendencias, { propostasEmPreparacao: [{ numero: p3.numero }], itensEmConferencia: 0 });
@@ -268,13 +274,48 @@ test('ordenação de contratos: ordem natural do nome (C2 antes de C10)', () => 
     assert.deepEqual(M.montarPainel({ propostas: ps, contratos: cs, faturas: [] }).contratos.map(c => c.nome), ['C01', 'C2', 'C10']);
 });
 
-test('documentos fiscais: cronológicos, NFSe antes do boleto da mesma nota, nunca de parcela cancelada ou sem status', () => {
+test('parcela pública: NFSe antes do boleto; data de pagamento só quando paga', () => {
     const doc = sufixo => ({ id: aid(sufixo), nome: sufixo + '.pdf', mime: 'application/pdf', tamanho: 1, url: 'https://v5.airtableusercontent.com/x' });
-    const docs = M.documentosFiscais([
-        fatura(rid('F2'), rid('C1'), F.A_VENCER, { dataEmissaoNf: '2026-10-05', nfse: [doc('N2')], boleto: [doc('B2')] }),
-        fatura(rid('F1'), rid('C1'), F.PAGO, { dataEmissaoNf: '2026-09-05', nfse: [doc('N1')] }),
-        fatura(rid('F3'), rid('C1'), F.CANCELADO, { nfse: [doc('N3')] }),
-        fatura(rid('F4'), rid('C1'), null, { nfse: [doc('N4')] }),
-    ]);
-    assert.deepEqual(docs.map(d => d.nome), ['N1.pdf', 'N2.pdf', 'B2.pdf']);
+    const paga = M.parcelaPublica(fatura(rid('F1'), rid('C1'), F.PAGO, {
+        percentual: 0.5, dataPagamento: '2026-09-10', nfse: [doc('N1')], boleto: [doc('B1')] }));
+    assert.deepEqual(paga.documentos.map(d => d.nome), ['N1.pdf', 'B1.pdf']);
+    assert.equal(paga.percentual, 0.5);
+    assert.equal(paga.dataPagamento, '2026-09-10');
+    assert.doesNotMatch(JSON.stringify(paga), /airtableusercontent|valorPago/);
+    const aberta = M.parcelaPublica(fatura(rid('F2'), rid('C1'), F.A_VENCER, { dataPagamento: '2026-09-10' }));
+    assert.equal(aberta.dataPagamento, null, 'data de pagamento só com status Pago');
+});
+
+test('"A Vencer" com data passada vira "Vencido" (fuso de Brasília); o resto do status do Airtable é mantido', () => {
+    const aVencer = fatura(rid('F3'), rid('C1'), F.A_VENCER, { vencimento: '2026-10-30T00:00:00.000Z' });
+    assert.equal(M.statusEfetivo(aVencer, '2026-10-30'), F.A_VENCER, 'no dia do vencimento ainda não venceu');
+    assert.equal(M.statusEfetivo(aVencer, '2026-10-31'), F.VENCIDO);
+    assert.equal(M.statusEfetivo(aVencer, null), F.A_VENCER, 'sem referência de data, mantém o Airtable');
+    assert.equal(M.statusEfetivo({ ...aVencer, vencimento: null }, '2026-12-31'), F.A_VENCER);
+    for (const status of [F.PAGO, F.AGUARDANDO_NF, F.CANCELADO, null]) {
+        assert.equal(M.statusEfetivo({ ...aVencer, status }, '2026-12-31'), status, 'só "A Vencer" é derivado');
+    }
+    // 01/11 02:00 UTC ainda é 31/10 em Brasília (UTC-3).
+    const p = proposta(rid('P1'), { contratoIds: [rid('C1')] });
+    const painel = M.montarPainel({
+        propostas: [p], contratos: [contrato(rid('C1'), p.id, C.ATIVO, [rid('F3')])],
+        faturas: [{ ...aVencer, contratoIds: [rid('C1')] }], atualizadoEm: '2026-11-01T02:00:00.000Z',
+    });
+    assert.equal(painel.hoje, '2026-10-31');
+    assert.equal(painel.contratos[0].parcelas[0].status, F.VENCIDO);
+    assert.equal(painel.contratos[0].situacao, SIT.VENCIDO);
+});
+
+test('percentual e data de assinatura: só valores válidos do Airtable', () => {
+    const pct = valor => M.mapearFatura({ id: rid('F1'), fields: { [S.NOTAS_FISCAIS.PERCENTUAL]: valor } }).percentual;
+    assert.equal(pct(0.5), 0.5);
+    assert.equal(pct(1), 1);
+    assert.equal(pct([0.25]), 0.25, 'lookup com um único valor');
+    for (const invalido of [50, -0.1, '50%', null, { error: '#ERROR!' }, Number.NaN, [0.2, 0.3]]) {
+        assert.equal(pct(invalido), null, String(invalido));
+    }
+    const assinatura = valor => M.mapearContrato({ id: rid('C1'), fields: { [S.CONTRATOS.DATA_ASSINATURA]: valor } }).dataAssinatura;
+    assert.equal(assinatura('2026-11-20'), '2026-11-20');
+    assert.equal(assinatura('2026-02-30'), null);
+    assert.equal(assinatura(undefined), null);
 });
