@@ -108,11 +108,13 @@ test('lista: escopo pela sessão (query ignorada), sem URLs do Airtable e sem ca
     assert.equal(dados.sucesso, true);
     assert.equal(dados.financeiroHabilitado, true);
     for (const contrato of dados.contratos) for (const parcela of contrato.parcelas) {
-        assert.deepEqual(Object.keys(parcela).sort(), ['identificacao', 'vencimento']);
+        assert.deepEqual(Object.keys(parcela).sort(),
+            ['dataEmissaoNf', 'dataPagamento', 'documentos', 'identificacao', 'percentual', 'status', 'valor', 'vencimento']);
     }
     assert.ok(dados.contratos[0].parcelas.some(p => p.identificacao === 'Parcela 2' && p.vencimento === '2026-10-05'));
-    const fiscal = dados.contratos[0].documentos.find(d => d.registroId === IDS.nfA1 && d.tipo === 'nfse');
-    assert.equal(fiscal.rotulo, 'NFSe - Parcela 1');
+    const parcela1 = dados.contratos[0].parcelas.find(p => p.identificacao === 'Parcela 1');
+    const fiscal = parcela1.documentos.find(d => d.registroId === IDS.nfA1 && d.tipo === 'nfse');
+    assert.equal(fiscal.rotulo, 'Nota fiscal');
     assert.equal(fiscal.nome, ANEXOS.nfseA1.filename);
     assert.deepEqual(dados.contratos.map(c => c.nome), ['C105-2026', 'C118-2026']);
     assert.doesNotMatch(texto, /C200-2026|airtableusercontent|dl\.airtable\.com|appI163|tbl[A-Za-z0-9]{14}|fld[A-Za-z0-9]{14}/);
@@ -232,7 +234,8 @@ test('Achado 1 — GET seguido de GET: vínculo alterado no Airtable some na hor
         dados = await (await get('/api/financeiro')).json();
         assert.ok(!dados.contratos.some(c => c.id === IDS.contA1), 'contrato reassociado não aparece');
         assert.equal(dados.faturas, undefined, 'parcelas nunca são listadas');
-        assert.ok(!dados.contratos.some(c => c.documentos.some(d => d.registroId === IDS.nfA1)), 'nem documentos das suas notas');
+        assert.ok(!dados.contratos.some(c => [...c.documentos, ...c.parcelas.flatMap(p => p.documentos)]
+            .some(d => d.registroId === IDS.nfA1)), 'nem documentos das suas notas');
         assert.ok(dados.pendencias.itensEmConferencia >= 1);
         assert.equal((await get(doc('nfse', IDS.nfA1, ANEXOS.nfseA1.id))).status, 404);
     } finally {

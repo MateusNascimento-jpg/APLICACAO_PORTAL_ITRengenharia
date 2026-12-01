@@ -26,7 +26,9 @@ function preparar(opcoes = {}) {
 const idsDe = painel => new Set([
     ...painel.contratos.map(c => c.id),
     ...painel.contratos.flatMap(c => c.documentos.map(d => d.registroId)),
+    ...painel.contratos.flatMap(c => c.parcelas.flatMap(p => p.documentos.map(d => d.registroId))),
 ]);
+const identificacaoEVencimento = parcelas => parcelas.map(({ identificacao, vencimento }) => ({ identificacao, vencimento }));
 const contratoDe = (painel, id) => painel.contratos.find(c => c.id === id);
 
 test('parcelas embaralhadas mantêm ordem comercial, vencimentos e documentos da fatura de origem', async () => {
@@ -72,23 +74,25 @@ test('parcelas embaralhadas mantêm ordem comercial, vencimentos e documentos da
         else tabela.push(tabela.shift());
         const painel = await service.carregarPainel(CNPJ_A);
         const contrato = contratoDe(painel, IDS.contA1);
-        assert.deepEqual(contrato.parcelas, esperado, 'ordem comercial independe de datas e da ordem da consulta');
-        assert.deepEqual(contratoDe(painel, IDS.contA2).parcelas,
+        assert.deepEqual(identificacaoEVencimento(contrato.parcelas), esperado, 'ordem comercial independe de datas e da ordem da consulta');
+        assert.deepEqual(identificacaoEVencimento(contratoDe(painel, IDS.contA2).parcelas),
             [{ identificacao: 'Parcela Única', vencimento: null }]);
         assert.equal(painel.contratos.length, 2);
         assert.equal(contrato.situacao, 'Vencido');
-        if (documentosOriginais) assert.deepEqual(contrato.documentos, documentosOriginais);
-        documentosOriginais = contrato.documentos;
-        for (const documento of contrato.documentos.filter(d => d.tipo === 'nfse' || d.tipo === 'boleto')) {
+        const documentos = contrato.parcelas.map(p => p.documentos);
+        if (documentosOriginais) assert.deepEqual(documentos, documentosOriginais);
+        documentosOriginais = documentos;
+        for (const parcela of contrato.parcelas) for (const documento of parcela.documentos) {
             const origem = base.registro(S.TABELAS.NOTAS_FISCAIS, documento.registroId).fields;
-            const rotulo = { Entrada: 'Parcela de Entrada', 'Parcela 10': 'Parcela 10', 'Parcela 2': 'Parcela 2' }[origem[N.PARCELA]];
-            assert.equal(documento.rotulo, S.TIPOS_DOCUMENTO[documento.tipo].rotulo + ' - ' + rotulo);
+            const identificacao = { Entrada: 'Parcela de Entrada', 'Parcela 10': 'Parcela 10', 'Parcela 2': 'Parcela 2' }[origem[N.PARCELA]];
+            assert.equal(parcela.identificacao, identificacao, 'documento no cartão da própria parcela');
+            assert.equal(documento.rotulo, S.TIPOS_DOCUMENTO[documento.tipo].rotulo);
             assert.ok(origem[documento.tipo === 'nfse' ? N.NFSE : N.BOLETO].some(a => a.id === documento.anexoId && a.filename === documento.nome));
         }
     }
 });
 
-test('vencimentos não calculam datas ou situação; documentos seguem a fatura com nomes repetidos', async () => {
+test('vencimentos não são recalculados; documentos seguem a fatura com nomes repetidos', async () => {
     const { base, service } = preparar();
     const primeira = base.registro(S.TABELAS.NOTAS_FISCAIS, IDS.nfA1).fields;
     const segunda = base.registro(S.TABELAS.NOTAS_FISCAIS, IDS.nfA2).fields;
@@ -106,9 +110,12 @@ test('vencimentos não calculam datas ou situação; documentos seguem a fatura 
     assert.equal(contrato.situacao, 'Vencido', 'status oficial prevalece sobre datas');
     assert.ok(contrato.parcelas.some(p => p.identificacao === 'Parcela Única' && p.vencimento === null));
     assert.ok(contrato.parcelas.some(p => p.identificacao === 'Parcela de Entrada' && p.vencimento === '2099-01-01'));
-    for (const documento of contrato.documentos.filter(d => d.tipo === 'nfse')) {
+    const nfses = contrato.parcelas.flatMap(p => p.documentos.filter(d => d.tipo === 'nfse').map(d => [p.identificacao, d]));
+    assert.ok(nfses.length >= 2);
+    for (const [identificacao, documento] of nfses) {
+        if (documento.registroId !== IDS.nfA1 && documento.registroId !== IDS.nfA2) continue;
         assert.equal(documento.nome, 'Mesmo nome.pdf');
-        assert.equal(documento.rotulo, documento.registroId === IDS.nfA1 ? 'NFSe - Parcela de Entrada' : 'NFSe - Parcela Única');
+        assert.equal(identificacao, documento.registroId === IDS.nfA1 ? 'Parcela de Entrada' : 'Parcela Única');
     }
     const outro = await service.carregarPainel(CNPJ_B);
     assert.doesNotMatch(JSON.stringify(outro), /Parcela de Entrada|Parcela Única|2099-01-01/);
@@ -251,8 +258,9 @@ test('9. contrato cancelado: situação Cancelado; cobrança ainda aberta fica e
     const ativo = contratoDe(painel, IDS.contA1);
     assert.equal(ativo.status, 'Ativo', 'status contratual preservado à parte');
     assert.equal(ativo.revisao, false);
-    // NFSe/boletos das notas válidas acompanham o contrato; parcela cancelada (5/5) não traz documento.
-    assert.deepEqual(ativo.documentos.map(d => d.tipo), ['proposta', 'nfse', 'boleto', 'nfse', 'nfse', 'boleto', 'boleto']);
+    // NFSe/boletos das notas válidas ficam em cada parcela; parcela cancelada (5/5) não aparece.
+    assert.deepEqual(ativo.documentos.map(d => d.tipo), ['proposta']);
+    assert.deepEqual(ativo.parcelas.map(p => p.documentos.map(d => d.tipo).join('+')), ['nfse+boleto', 'nfse+nfse+boleto', 'boleto', '']);
 });
 
 test('11. falha do Airtable entre duas consultas: erro explícito, nada servido da memória', async () => {

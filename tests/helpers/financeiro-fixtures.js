@@ -277,19 +277,19 @@ function criarBaseContratosDemo({ incluirC01 = false } = {}) {
     ];
     t[S.TABELAS.CONTRATOS] = [
         { id: ids.c02, fields: { [C.NOME]: 'C02', [C.PROPOSTA]: [ids.prop02], [C.STATUS]: 'Ativo', [C.PRAZO_DIAS]: [10],
-            [C.PARCELAS]: [rid('Nf0201'), rid('Nf0202')] } },
+            [C.PARCELAS]: [rid('Nf0201'), rid('Nf0202')], [C.DATA_ASSINATURA]: '2026-09-28' } },
         { id: ids.c03, fields: { [C.NOME]: 'C03', [C.PROPOSTA]: [ids.prop03], [C.STATUS]: 'Ativo', [C.PRAZO_DIAS]: [10],
             [C.PARCELAS]: [rid('Nf0301')] } },
     ];
     t[S.TABELAS.NOTAS_FISCAIS] = [
         { id: rid('Nf0201'), fields: { [N.PARCELA]: 'C02 - Parcela 1', [N.CONTRATO]: [ids.c02], [N.STATUS_PAGAMENTO]: 'Pago',
-            [N.VALOR_PARCELA]: 12250, [N.VALOR_PAGO]: 12250, [N.DATA_EMISSAO_NF]: '2026-10-01',
+            [N.VALOR_PARCELA]: 12250, [N.PERCENTUAL]: 0.5, [N.VALOR_PAGO]: 12250, [N.DATA_EMISSAO_NF]: '2026-10-01',
             [N.DATA_PAGAMENTO]: '2026-10-10', [N.NFSE]: [pdf('Nfse0201', 'NFSe_0201.pdf')] } },
         { id: rid('Nf0202'), fields: { [N.PARCELA]: 'C02 - Parcela 2', [N.CONTRATO]: [ids.c02], [N.STATUS_PAGAMENTO]: 'A Vencer',
-            [N.VALOR_PARCELA]: 12250, [N.DATA_EMISSAO_NF]: '2026-10-20', [N.VENCIMENTO]: '2026-10-30T00:00:00.000Z',
+            [N.VALOR_PARCELA]: 12250, [N.PERCENTUAL]: 0.5, [N.DATA_EMISSAO_NF]: '2026-10-20', [N.VENCIMENTO]: '2026-10-30T00:00:00.000Z',
             [N.NFSE]: [pdf('Nfse0202', 'NFSe_0202.pdf')], [N.BOLETO]: [pdf('Bol0202', 'Boleto_0202.pdf')] } },
         { id: rid('Nf0301'), fields: { [N.PARCELA]: 'C03 - Parcela única', [N.CONTRATO]: [ids.c03],
-            [N.STATUS_PAGAMENTO]: 'Aguardando Emissão da NF', [N.VALOR_PARCELA]: 8900 } },
+            [N.STATUS_PAGAMENTO]: 'Aguardando Emissão da NF', [N.VALOR_PARCELA]: 8900, [N.PERCENTUAL]: 1 } },
     ];
     if (incluirC01) {
         t[S.TABELAS.PROPOSTA].unshift({ id: ids.prop01, fields: { [P.NUMERO]: '01', [P.STATUS]: 'Aceita', [P.CLIENTE]: [IDS.clienteA],
@@ -298,7 +298,7 @@ function criarBaseContratosDemo({ incluirC01 = false } = {}) {
         t[S.TABELAS.CONTRATOS].unshift({ id: ids.c01, fields: { [C.NOME]: 'C01', [C.PROPOSTA]: [ids.prop01], [C.STATUS]: 'Concluído',
             [C.PRAZO_DIAS]: [10], [C.PARCELAS]: [rid('Nf0101')] } });
         t[S.TABELAS.NOTAS_FISCAIS].unshift({ id: rid('Nf0101'), fields: { [N.PARCELA]: 'C01 - Parcela única', [N.CONTRATO]: [ids.c01],
-            [N.STATUS_PAGAMENTO]: 'Pago', [N.VALOR_PARCELA]: 8900, [N.VALOR_PAGO]: 8900, [N.DATA_EMISSAO_NF]: '2026-09-25',
+            [N.STATUS_PAGAMENTO]: 'Pago', [N.VALOR_PARCELA]: 8900, [N.PERCENTUAL]: 1, [N.VALOR_PAGO]: 8900, [N.DATA_EMISSAO_NF]: '2026-09-25',
             [N.DATA_PAGAMENTO]: '2026-10-05', [N.NFSE]: [pdf('Nfse0101', 'NFSe_0101.pdf')] } });
     }
     return { base, ids };
