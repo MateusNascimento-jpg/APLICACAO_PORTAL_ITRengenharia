@@ -432,8 +432,7 @@
     return mesmoDia ? 'Atualizado às ' + hora : 'Atualizado em ' + data.toLocaleDateString('pt-BR') + ' às ' + hora;
   }
   // Na tela de conferência, a mensagem principal já cobre a contagem. Proposta
-  // aceita cujo contrato ainda não foi cadastrado pela equipe é informada aqui,
-  // sem virar linha da tabela (a tabela só lista contratos).
+  // aceita ainda sem contrato não gera aviso na lista (a tabela só lista contratos).
   function renderizarAvisos(incluirConferencia) {
     var avisos = $('financeiroAvisos');
     var p = estado.dados.pendencias || {};
@@ -442,13 +441,6 @@
       itens.push(p.itensEmConferencia === 1
         ? '1 item está em conferência pela ITR e ainda não aparece na lista.'
         : p.itensEmConferencia + ' itens estão em conferência pela ITR e ainda não aparecem na lista.');
-    }
-    if (incluirConferencia !== false) {
-      (p.propostasEmPreparacao || []).forEach(function (proposta) {
-        if (proposta && proposta.numero) {
-          itens.push('Proposta ' + proposta.numero + ' aceita: o contrato aparecerá nesta lista após o processamento comercial.');
-        }
-      });
     }
     avisos.replaceChildren();
     if (!itens.length) { avisos.hidden = true; return; }

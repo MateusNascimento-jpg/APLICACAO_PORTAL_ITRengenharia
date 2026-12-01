@@ -184,7 +184,7 @@ test('base fictícia completa: N contratos = N linhas; busca por proposta manté
     assert.equal(document.getElementById('financeiroTabela').querySelectorAll('tr.financeiro-separador-contratos').length, 0);
 });
 
-test('proposta aceita sem contrato cadastrado: aviso discreto, sem linha inventada', async () => {
+test('proposta aceita sem contrato cadastrado: sem aviso e sem linha inventada', async () => {
     const { base } = baseC02C03();
     base.tabelas[S.TABELAS.PROPOSTA].push({ id: rid('Prop04'), fields: {
         [P.NUMERO]: '04', [P.STATUS]: 'Aceita', [P.CLIENTE]: [IDS.clienteA], [P.VALOR]: 1000 } });
@@ -192,7 +192,9 @@ test('proposta aceita sem contrato cadastrado: aviso discreto, sem linha inventa
     assert.deepEqual(dados.pendencias.propostasEmPreparacao, [{ numero: '04' }]);
     const { document } = await executarFinanceiro(dados);
     assert.equal(linhasDeContrato(document).length, 2);
-    assert.match(document.getElementById('financeiroAvisos').textContent, /Proposta 04 aceita: o contrato aparecerá nesta lista/);
+    const avisos = document.getElementById('financeiroAvisos');
+    assert.equal(avisos.hidden, true);
+    assert.doesNotMatch(avisos.textContent, /Proposta 04 aceita/);
 });
 
 test('rota /api/financeiro: artefato congelado do aceite entra antes dos fiscais; artefato de outro CNPJ é ignorado', async () => {
