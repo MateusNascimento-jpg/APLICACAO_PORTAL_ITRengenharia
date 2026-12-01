@@ -37,7 +37,7 @@ Abra `ITR_PREVIA_VISUAL_PROPOSTAS_RELATORIOS.html` em seu Chrome. É um único a
 2. Preserve seu `.env` original fora do ZIP e não compartilhe tokens.
 3. Use o procedimento de desenvolvimento que você já utiliza no Portal, fornecendo as configurações locais necessárias. **Não** faça `git push`, merge ou deploy antes de testar.
 4. Teste login, seleção de empresa/perfil, Propostas (1, 2, 3, 4+), documentos, aceite/rejeição, Relatórios (KPIs, busca, filtros, histórico, PDF), Financeiro, Conta e responsividade.
-5. Em caso de reprovação, descarte a pasta de cópia: nenhum arquivo de produção foi tocado.
+5. Em caso de reprovação, descarte a pasta de cópia: nenhum arquivo de produção foi alterado. 
 
 ## Escopo adicional sugerido — somente após aprovação visual
 
