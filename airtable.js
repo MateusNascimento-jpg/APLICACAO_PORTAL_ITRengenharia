@@ -541,29 +541,62 @@ let scopeSnapshot = null;
 let scopeSnapshotLoadedAt = 0;
 let scopeSnapshotPromise = null;
 
-async function paginarTabelaComRitmo(table) {
+// Campos de ensaio lidos a partir do snapshot (escopo + formatar). Pedir só estes
+// corta ~84% do volume (≈30 MB -> 5 MB); o download busca o ensaio completo à parte.
+const CAMPOS_TRABALHO_SNAPSHOT = [
+    'ID Trabalho', 'Cliente', 'Status Cliente', 'Aprovação', 'Relatórios', 'Relatórios_Aprovados',
+    'Link Ensaios', 'Nome_Completo_Ensaios ', 'Link Amostras', 'Nome da Amostra', 'Amostra',
+    'Ordem de Serviço', 'Link Ordem de Serviço',
+    'Data de Chegada', 'Data Início Ensaio', 'Data de Conclusão do Ensaio', 'Data de Envio do Relatório'
+];
+// Faixas disjuntas do 4º caractere do Record ID (base62) para ler a tabela em paralelo.
+const FAIXAS_RECORD_ID = ['0-9A-F', 'G-V', 'W-Za-l', 'm-z'];
+// 4 faixas x no máximo 1 req/s cada: abaixo do limite de 5 req/s por base.
+const INTERVALO_MIN_FAIXA_MS = 1000;
+
+async function paginarTabelaComRitmo(table, { campos = null, formula = null, intervaloMinMs = 0 } = {}) {
     let todos = [];
     let offset = null;
-    let pagina = 0;
     do {
-        let url = `${API}/${encodeURIComponent(table)}?pageSize=${TAMANHO_PAGINA}`;
-        if (offset) url += `&offset=${encodeURIComponent(offset)}`;
-        const resp = await airtableGet(url);
+        const params = new URLSearchParams({ pageSize: String(TAMANHO_PAGINA) });
+        for (const campo of campos || []) params.append('fields[]', campo);
+        if (formula) params.set('filterByFormula', formula);
+        if (offset) params.set('offset', offset);
+        const inicio = Date.now();
+        const resp = await airtableGet(`${API}/${encodeURIComponent(table)}?${params}`);
         todos = todos.concat(resp.records || []);
         offset = resp.offset || null;
-        pagina += 1;
-        if (offset && config.clientScope.pagePaceMs > 0) await esperar(config.clientScope.pagePaceMs);
+        const pausa = Math.max(config.clientScope.pagePaceMs, intervaloMinMs - (Date.now() - inicio));
+        if (offset && pausa > 0) await esperar(pausa);
     } while (offset);
     return todos;
 }
 
+async function carregarTrabalhosSnapshot() {
+    try {
+        const faixas = await Promise.all(FAIXAS_RECORD_ID.map(faixa => paginarTabelaComRitmo(TBL_NOVOS_TRABALHOS, {
+            campos: CAMPOS_TRABALHO_SNAPSHOT,
+            formula: `REGEX_MATCH(RECORD_ID(), '^rec[${faixa}]')`,
+            intervaloMinMs: INTERVALO_MIN_FAIXA_MS
+        })));
+        const porId = new Map();
+        for (const rec of faixas.flat()) porId.set(rec.id, rec);
+        // Ordem estável (criação, depois ID), independente de qual faixa respondeu primeiro.
+        return [...porId.values()].sort((a, b) =>
+            String(a.createdTime || '').localeCompare(String(b.createdTime || '')) || a.id.localeCompare(b.id));
+    } catch (error) {
+        // Campo renomeado ou fórmula recusada: mesma resposta pela leitura completa original, só mais lenta.
+        console.warn('[AIRTABLE_SCOPE] leitura otimizada falhou; usando leitura completa:', error.message);
+        return paginarTabelaComRitmo(TBL_NOVOS_TRABALHOS);
+    }
+}
+
 async function recarregarScopeSnapshot(force = false) {
-    // Clientes primeiro; trabalhos depois. Nao há concorrencia deliberada aqui
-    // para respeitar a cota da base e reduzir 429 no cold start.
+    // Clientes primeiro; trabalhos depois, em faixas paralelas com ritmo por faixa.
     const clientes = (force || scopeSnapshot)
         ? await paginarTabelaComRitmo(TBL_CLIENTES)
         : await carregarIdentidades();
-    const trabalhos = await paginarTabelaComRitmo(TBL_NOVOS_TRABALHOS);
+    const trabalhos = await carregarTrabalhosSnapshot();
     const model = buildClientScopes(clientes, trabalhos, {
         ownerMinWorks: config.clientScope.ownerMinWorks,
         sampleTextMinShared: config.clientScope.sampleTextMinShared,

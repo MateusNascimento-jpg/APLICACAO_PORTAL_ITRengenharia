@@ -177,7 +177,8 @@ test('login seguido de listagens concorrentes compartilha clientes e dicionário
   delete require.cache[require.resolve('../airtable')]; const api=require('../airtable');
   await api.buscarIdentidadeAcesso('12345678000190');
   await Promise.all(Array.from({length:8},()=>api.buscarTrabalhosDoCliente('recAAAAAAAAAAAAAA')));
-  assert.deepEqual(counts,{tblkQxQ6q7cBKXZ3C:1,tblJAP4Av9sWm8SmL:1,tblYtVM2crMxpxHgG:1,'Ordem de Serviço':1});
+  // Ensaios: uma única carga, lida em 4 faixas paralelas de Record ID.
+  assert.deepEqual(counts,{tblkQxQ6q7cBKXZ3C:1,tblJAP4Av9sWm8SmL:4,tblYtVM2crMxpxHgG:1,'Ordem de Serviço':1});
  } finally {global.fetch=previous;}
 });
 
