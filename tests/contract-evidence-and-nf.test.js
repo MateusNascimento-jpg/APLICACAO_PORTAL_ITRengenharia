@@ -22,7 +22,8 @@ test('comprovante é PDF A4 independente, com link autenticado para proposta e d
     assert.match(bytes.toString('binary'),/ACEITE DE PROPOSTA REGISTRADO/);
     assert.match(bytes.toString('binary'),/\/Subtype \/Link/);
     assert.match(bytes.toString('binary'),/\/api\/propostas\/recAAAAAAAAAAAAAA\/proposta-aceita/);
-    assert.match(bytes.toString('binary'),/\/api\/propostas\/recAAAAAAAAAAAAAA\/comprovante/);
+    // Sem link do comprovante para ele mesmo; só a proposta original.
+    assert.doesNotMatch(bytes.toString('binary'),/\/api\/propostas\/recAAAAAAAAAAAAAA\/comprovante/);
     assert.doesNotMatch(bytes.toString('binary'),/SHA-256 do PDF original|Identificador da vers.o/);
     assert.match(bytes.toString('binary'),/Vin.cius S\. Levay/);
     assert.match(proofHash,/^[a-f0-9]{64}$/);
