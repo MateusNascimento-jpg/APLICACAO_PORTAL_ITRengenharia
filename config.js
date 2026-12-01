@@ -7,6 +7,12 @@ function obrigatoria(nome) {
     return valor;
 }
 
+function intervaloAtualizacaoEscopo() {
+    const valor = inteiro('PORTAL_SCOPE_REFRESH_MS', 240000, 0, 3600000);
+    if (valor > 0 && valor < 60000) throw new Error('Variável PORTAL_SCOPE_REFRESH_MS inválida. Use 0 (desligado) ou de 60000 a 3600000.');
+    return valor;
+}
+
 function inteiro(nome, padrao, minimo, maximo) {
     const bruto = process.env[nome];
     if (bruto == null || bruto === '') return padrao;
@@ -114,6 +120,9 @@ const config = {
         cacheTtlMs: inteiro('PORTAL_SCOPE_CACHE_TTL_MS', 300000, 30000, 3600000),
         staleMaxMs: inteiro('PORTAL_SCOPE_STALE_MAX_MS', 900000, 60000, 7200000),
         pagePaceMs: inteiro('PORTAL_SCOPE_PAGE_PACE_MS', 220, 120, 1000),
+        // Atualização em segundo plano (0 desliga). Abaixo do cacheTtlMs, o login nunca espera recarga.
+        refreshMs: intervaloAtualizacaoEscopo(),
+        fullRefreshMs: inteiro('PORTAL_SCOPE_FULL_REFRESH_MS', 10800000, 900000, 86400000),
         ownerMinWorks: inteiro('PORTAL_SCOPE_OWNER_MIN_WORKS', 3, 2, 50),
         sampleTextMinShared: inteiro('PORTAL_SCOPE_SAMPLE_MIN_SHARED', 5, 3, 50),
         overrides: jsonArrayOpcional('PORTAL_SCOPE_OVERRIDES_JSON')

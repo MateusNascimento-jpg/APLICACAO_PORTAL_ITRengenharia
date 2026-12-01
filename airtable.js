@@ -572,6 +572,12 @@ async function paginarTabelaComRitmo(table, { campos = null, formula = null, int
     return todos;
 }
 
+// Ordem estável (criação, depois ID), independente de faixa ou de alteração incremental.
+function ordenarTrabalhos(lista) {
+    return lista.sort((a, b) =>
+        String(a.createdTime || '').localeCompare(String(b.createdTime || '')) || a.id.localeCompare(b.id));
+}
+
 async function carregarTrabalhosSnapshot() {
     try {
         const faixas = await Promise.all(FAIXAS_RECORD_ID.map(faixa => paginarTabelaComRitmo(TBL_NOVOS_TRABALHOS, {
@@ -581,9 +587,7 @@ async function carregarTrabalhosSnapshot() {
         })));
         const porId = new Map();
         for (const rec of faixas.flat()) porId.set(rec.id, rec);
-        // Ordem estável (criação, depois ID), independente de qual faixa respondeu primeiro.
-        return [...porId.values()].sort((a, b) =>
-            String(a.createdTime || '').localeCompare(String(b.createdTime || '')) || a.id.localeCompare(b.id));
+        return ordenarTrabalhos([...porId.values()]);
     } catch (error) {
         // Campo renomeado ou fórmula recusada: mesma resposta pela leitura completa original, só mais lenta.
         console.warn('[AIRTABLE_SCOPE] leitura otimizada falhou; usando leitura completa:', error.message);
@@ -591,18 +595,75 @@ async function carregarTrabalhosSnapshot() {
     }
 }
 
-async function recarregarScopeSnapshot(force = false) {
-    // Clientes primeiro; trabalhos depois, em faixas paralelas com ritmo por faixa.
-    const clientes = (force || scopeSnapshot)
-        ? await paginarTabelaComRitmo(TBL_CLIENTES)
-        : await carregarIdentidades();
-    const trabalhos = await carregarTrabalhosSnapshot();
+function montarSnapshot(clientes, trabalhos, trabalhosLidosEm, completa) {
     const model = buildClientScopes(clientes, trabalhos, {
         ownerMinWorks: config.clientScope.ownerMinWorks,
         sampleTextMinShared: config.clientScope.sampleTextMinShared,
         overrides: config.clientScope.overrides
     });
-    return { clientes, trabalhos, model, clientesPorId: new Map(clientes.map(rec => [rec.id, rec])), loadedAt: Date.now() };
+    return { clientes, trabalhos, model, clientesPorId: new Map(clientes.map(rec => [rec.id, rec])),
+        loadedAt: Date.now(), trabalhosLidosEm, completa };
+}
+
+let scopeRecargaCompletaEm = 0;
+function aplicarSnapshot(snapshot) {
+    scopeSnapshot = snapshot;
+    scopeSnapshotLoadedAt = snapshot.loadedAt;
+    if (snapshot.completa) scopeRecargaCompletaEm = snapshot.loadedAt;
+    return snapshot;
+}
+
+async function recarregarScopeSnapshot(force = false) {
+    // Clientes primeiro; trabalhos depois, em faixas paralelas com ritmo por faixa.
+    const clientes = (force || scopeSnapshot)
+        ? await paginarTabelaComRitmo(TBL_CLIENTES)
+        : await carregarIdentidades();
+    const lidosEm = Date.now();
+    return montarSnapshot(clientes, await carregarTrabalhosSnapshot(), lidosEm, true);
+}
+
+// Margem para relógios e para alterações gravadas enquanto a leitura anterior corria.
+const MARGEM_INCREMENTAL_MS = 2 * 60 * 1000;
+
+// Só os ensaios alterados desde a última leitura (LAST_MODIFIED_TIME cobre edições de
+// usuário, automação e API, inclusive troca de Cliente). Apagados e lookups vindos de
+// outras tabelas esperam a próxima recarga completa.
+async function lerAlteracoesEscopo(base) {
+    const desde = new Date(base.trabalhosLidosEm - MARGEM_INCREMENTAL_MS).toISOString();
+    const lidosEm = Date.now();
+    const clientes = await paginarTabelaComRitmo(TBL_CLIENTES);
+    const alterados = await paginarTabelaComRitmo(TBL_NOVOS_TRABALHOS, {
+        campos: CAMPOS_TRABALHO_SNAPSHOT,
+        formula: `IS_AFTER(LAST_MODIFIED_TIME(), DATETIME_PARSE('${desde}'))`
+    });
+    const porId = new Map(base.trabalhos.map(rec => [rec.id, rec]));
+    for (const rec of alterados) porId.set(rec.id, rec);
+    return montarSnapshot(clientes, ordenarTrabalhos([...porId.values()]), lidosEm, false);
+}
+
+// Um passo da atualização em segundo plano: incremental e, a cada fullRefreshMs, recarga
+// completa. Nunca lança: em falha mantém a cópia, e o carregamento normal (TTL) segue valendo.
+async function atualizarEscopoEmSegundoPlano() {
+    if (scopeSnapshotPromise) return;
+    try {
+        if (!scopeSnapshot || Date.now() - scopeRecargaCompletaEm >= config.clientScope.fullRefreshMs) {
+            await carregarScopeSnapshot(true);
+            return;
+        }
+        scopeSnapshotPromise = lerAlteracoesEscopo(scopeSnapshot).then(aplicarSnapshot)
+            .finally(() => { scopeSnapshotPromise = null; });
+        await scopeSnapshotPromise;
+    } catch (error) {
+        console.warn('[AIRTABLE_SCOPE] atualização em segundo plano falhou; mantendo a cópia atual:', error.message);
+    }
+}
+
+let timerEscopo = null;
+function iniciarAtualizacaoEscopo() {
+    if (!config.clientScope.refreshMs || timerEscopo) return false;
+    timerEscopo = setInterval(atualizarEscopoEmSegundoPlano, config.clientScope.refreshMs);
+    timerEscopo.unref?.();
+    return true;
 }
 
 async function carregarScopeSnapshot(force = false) {
@@ -613,11 +674,7 @@ async function carregarScopeSnapshot(force = false) {
     const startRefresh = () => {
         if (scopeSnapshotPromise) return scopeSnapshotPromise;
         scopeSnapshotPromise = recarregarScopeSnapshot(force)
-            .then(snapshot => {
-                scopeSnapshot = snapshot;
-                scopeSnapshotLoadedAt = snapshot.loadedAt;
-                return snapshot;
-            })
+            .then(aplicarSnapshot)
             .finally(() => { scopeSnapshotPromise = null; });
         return scopeSnapshotPromise;
     };
@@ -944,6 +1001,8 @@ module.exports = {
     buscarClientePorId,
     resolverEscopoCliente,
     carregarScopeSnapshot,
+    atualizarEscopoEmSegundoPlano,
+    iniciarAtualizacaoEscopo,
     urlRelatorioAprovado,
     relatoriosAprovados,
     trabalhoPertenceAoCliente,

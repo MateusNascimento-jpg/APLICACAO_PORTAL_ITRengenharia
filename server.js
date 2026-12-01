@@ -14,6 +14,7 @@ const {
     buscarClientePorId,
     resolverEscopoCliente,
     carregarScopeSnapshot,
+    iniciarAtualizacaoEscopo,
     urlRelatorioAprovado,
     relatoriosAprovados,
     listarClientes,
@@ -1137,6 +1138,8 @@ async function iniciar() {
     setImmediate(() => carregarScopeSnapshot().catch(error => {
         console.warn('[AIRTABLE_SCOPE] prewarm falhou:', error.message);
     }));
+    // Mantém a cópia de escopo atualizada (só o que mudou), para o login não esperar recarga.
+    if (iniciarAtualizacaoEscopo()) console.log(` Escopo: atualização em segundo plano a cada ${config.clientScope.refreshMs / 1000}s`);
     // Diagnóstico assinado, sem SMTP: alerta sobre divergência antes do primeiro pedido.
     // Falha de Notificações nunca impede o Portal de atender e de apresentar relatórios.
     setImmediate(() => probeNotifications()
