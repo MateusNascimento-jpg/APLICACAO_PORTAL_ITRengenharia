@@ -1069,3 +1069,30 @@ async function buscarContatosConta(cnpj, recordIdCliente) {
     return { documento, emails, whatsapps };
 }
 module.exports.buscarContatosConta = buscarContatosConta;
+
+// Comprovante de contrato: responsável e WhatsApp do cadastro do CNPJ, lidos no aceite.
+async function buscarContatoContrato(cnpj) {
+    const documento = normalizarCnpj(cnpj);
+    if (!documento) return null;
+    const matches = (await carregarIdentidades()).filter(rec => normalizarCnpj(rec.fields?.CNPJ) === documento);
+    if (!matches.length) return null;
+    const nomes = new Set();
+    const numeros = new Map();
+    for (const rec of matches) {
+        // O campo no Airtable tem espaço no fim do nome ('Nome Contato Cliente ').
+        for (const [campo, valor] of Object.entries(rec.fields || {})) {
+            const nome = campo.trim() === 'Nome Contato Cliente' ? String(valor ?? '').replace(/\s+/g, ' ').trim() : '';
+            if (nome) nomes.add(nome);
+        }
+        const valor = rec.fields?.[config.airtable.clientWhatsappField] ?? rec.fields?.['WhatsApp do Cliente'];
+        for (const parte of (Array.isArray(valor) ? valor.flat(Infinity) : [valor]).flatMap(v => String(v || '').split(/[;,\r\n|]+/))) {
+            let d = parte.replace(/\D/g, '');
+            if (d.length === 10 || d.length === 11) d = `55${d}`;
+            if (!d || numeros.has(d)) continue;
+            const br = /^55\d{10,11}$/.test(d);
+            numeros.set(d, br ? `+55 ${d.slice(2, 4)} ${d.slice(4, -4)}-${d.slice(-4)}` : parte.trim());
+        }
+    }
+    return { responsavel: [...nomes].join(', ') || null, whatsapp: [...numeros.values()].join(', ') || null };
+}
+module.exports.buscarContatoContrato = buscarContatoContrato;

@@ -121,6 +121,26 @@ test('código + consentimento: só a confirmação altera o Airtable e cria comp
     assert.ok(state.decision.verifiedAt && state.decision.consentAt);
 });
 
+test('comprovante traz responsável e WhatsApp do cadastro; falha na busca não impede o aceite', async () => {
+    for (const [contatoContrato, esperados] of [
+        [async (cnpj) => (cnpj === '12345678000190' ? { responsavel: 'Maria Souza', whatsapp: '+55 61 99999-0000' } : null), ['(Maria Souza) Tj', '(+55 61 99999-0000) Tj']],
+        [async () => { throw new Error('AIRTABLE_DOWN'); }, ['(Não informado) Tj']],
+    ]) {
+        const f = fixture();
+        const service = createService({ ...f.params, contatoContrato });
+        const available = await service.options(f.proposal.cnpj, f.proposal.id);
+        await service.request(f.proposal.cnpj, f.proposal.id, { role: 'Cliente' }, available[0].key);
+        const code = f.payloads().filter((e) => e.type === 'VERIFY').at(-1).code;
+        const proof = await service.validateForClient(f.proposal.cnpj, f.proposal.id, code);
+        const aviso = console.warn; console.warn = () => {};
+        try {
+            assert.equal((await service.confirmForClient(f.proposal.cnpj, f.proposal.id, proof.confirmation, true, { role: 'Cliente' })).status, 'Aceita');
+        } finally { console.warn = aviso; }
+        const pdf = Buffer.from((await f.store.artifact(f.proposal.id)).comprovante_pdf).toString('latin1');
+        for (const trecho of esperados) assert.ok(pdf.includes(trecho), trecho);
+    }
+});
+
 test('a validade de duas horas também cobre a confirmação final', async () => {
     const f = fixture();
     const flow = await f.request();
