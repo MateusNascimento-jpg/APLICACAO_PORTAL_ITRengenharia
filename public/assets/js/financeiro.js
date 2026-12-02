@@ -323,6 +323,8 @@
     var grade = el('dl', 'financeiro-detalhe-grade');
     itemDetalhe(grade, 'Status do contrato', contrato.status || '—');
     itemDetalhe(grade, 'Prazo para pagamento', textoPrazo(contrato.prazoPagamentoDias));
+    // Mesmo rótulo e nome do Comprovante de Contrato (um por cliente, vindo do cadastro).
+    itemDetalhe(grade, 'Responsável pela assinatura do contrato', (estado.dados && estado.dados.assinante) || 'Não informado');
     corpo.appendChild(grade);
     corpo.appendChild(listaDocumentos(contrato.documentos || [], { contexto: 'do contrato ' + nomeContrato(contrato) }));
     secaoContrato.appendChild(corpo);

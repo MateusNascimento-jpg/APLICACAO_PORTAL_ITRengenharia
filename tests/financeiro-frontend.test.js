@@ -32,6 +32,11 @@ test('parcelas: cartão próprio com %, valor, status com ícone e documentos da
     assert.ok(js.indexOf("'Contrato')") < js.indexOf("'Parcelas')"), 'contrato antes das parcelas');
 });
 
+test('contrato: responsável pela assinatura logo abaixo do prazo, com o rótulo do comprovante', () => {
+    assert.match(js, /'Prazo para pagamento'[^\n]*\n(?:\s*\/\/[^\n]*\n)?\s*itemDetalhe\(grade, 'Responsável pela assinatura do contrato', \(estado\.dados && estado\.dados\.assinante\) \|\| 'Não informado'\);/);
+    assert.ok(read('lib/proposals/comprovante.js').includes("pair('Responsável pela assinatura do contrato'"), 'mesmo rótulo do PDF');
+});
+
 test('CSS do Financeiro: tokens no lugar de cores fixas e nenhum texto abaixo de 12px', () => {
     const painel = css.slice(0, css.indexOf('/* ---- Página de erro de documento'));
     assert.doesNotMatch(painel.replace(/--fin-azul-rgb:[^;]+;/, ''), /rgba?\(\s*\d|#[0-9a-f]{3,6}\b/i, 'cores do painel vêm de tokens');
