@@ -35,7 +35,7 @@ async function runScenario({ clients, works, seedId, modo = 'todos', presence = 
     if (decodeURIComponent(parsed.pathname).endsWith('/Ordem de Serviço')) return jsonResponse({ records: [] });
     if (parsed.pathname.endsWith('/Amostras')) {
       assert.equal(parsed.searchParams.get('filterByFormula'), "{Nome Amostra}!=''", 'só amostras com nome');
-      assert.deepEqual(parsed.searchParams.getAll('fields[]'), ['ID Amostra', 'Nome Amostra']);
+      assert.deepEqual(parsed.searchParams.getAll('fields[]'), ['ID Amostra', 'Nome Amostra', 'Last Modified Time']);
       return jsonResponse({ records: amostras });
     }
     throw new Error(`URL nao prevista: ${url}`);
@@ -80,6 +80,31 @@ test('card traz o Nome Amostra do cliente com o ID; sem nome, só o ID; nome só
   const result=await runScenario({clients,works,seedId:A,amostras});
   const porLink=Object.fromEntries(result.trabalhos.map(t=>[t.amostra,t.amostra_nome]));
   assert.deepEqual(porLink,{'26-0504':'Jazida 1 Furo 127','Amostra 02':null,'AMOSTRA 06':null,'X-1':null});
+});
+
+test('última alteração do cliente: status e amostra com hora do Airtable, sobre todos os trabalhos do escopo', async () => {
+  const A=`rec${'T'.repeat(14)}`, X=`rec${'U'.repeat(14)}`, S1=`rec${'V'.repeat(14)}`;
+  const W1=`rec${'W'.repeat(14)}`, W2=`rec${'Y'.repeat(14)}`, W3=`rec${'Z'.repeat(14)}`;
+  const clients=[
+    {id:A,fields:{'ID Cliente':'Empresa T','Nome Cliente':'Empresa T',CNPJ:'44444444000144','Email Cliente':'t@t.com'}},
+    {id:X,fields:{'ID Cliente':'Empresa U','Nome Cliente':'Empresa U',CNPJ:'55555555000155','Email Cliente':'u@u.com'}}
+  ];
+  const works=[
+    // Antigo (fora do modo "recente"), com status trocado em 30/11 e amostra editada em 01/12.
+    {id:W1,createdTime:'2025-01-10T12:00:00.000Z',fields:{Cliente:[A],'ID Trabalho':'Empresa T_1','Link Amostras':'26-0001',Amostra:[S1],
+      'Status Cliente':'Relatório Disponível','Data da Última Mudança de Status':'2026-11-30T15:20:00.000Z'}},
+    {id:W2,createdTime:'2026-11-25T07:59:00.000Z',fields:{Cliente:[A],'ID Trabalho':'Empresa T_2','Link Amostras':'26-0002',
+      'Status Cliente':'Amostra Recebida','Data da Última Mudança de Status':'2026-11-25T08:00:00.000Z'}},
+    // Outro cliente, mais recente: não pode contar.
+    {id:W3,createdTime:'2026-12-01T11:00:00.000Z',fields:{Cliente:[X],'ID Trabalho':'Empresa U_1','Link Amostras':'26-0003',
+      'Status Cliente':'Amostra Recebida','Data da Última Mudança de Status':'2026-12-01T11:00:00.000Z'}}
+  ];
+  const amostra={id:S1,fields:{'ID Amostra':'26-0001','Nome Amostra':'Furo 1','Last Modified Time':'2026-12-01T09:30:00.000Z'}};
+  const comAmostra=await runScenario({clients,works,seedId:A,modo:'recente',amostras:[amostra]});
+  assert.ok(!comAmostra.trabalhos.some(t=>t.id===W1),'W1 fica fora da lista recente');
+  assert.equal(comAmostra.ultima_alteracao,'2026-12-01T09:30:00.000Z','edição da amostra é a mais recente');
+  const semAmostra=await runScenario({clients,works,seedId:A,modo:'recente',amostras:[]});
+  assert.equal(semAmostra.ultima_alteracao,'2026-11-30T15:20:00.000Z','troca de status de trabalho antigo conta');
 });
 
 test('uma amostra igual isolada nao rompe tenant isolation', async () => {

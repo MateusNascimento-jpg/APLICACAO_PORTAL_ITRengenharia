@@ -76,6 +76,32 @@ test('atualização em segundo plano busca só o que mudou e junta na cópia', a
   } finally { global.fetch = anterior; }
 });
 
+test('última alteração: mudança em campo visível é detectada na leitura; URL de anexo que muda sozinha não conta', async (t) => {
+  env(); const anterior = global.fetch;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-01T12:00:00.000Z') });
+  const pdf = url => [{ id: 'attPDF', filename: 'r.pdf', url }];
+  const w1 = { ...work(W1, A), fields: { ...work(W1, A).fields, 'Relatórios': pdf('https://dl.airtable.com/v1') } };
+  const estado = { chamadas: [], works: [w1, work(W2, A)], alterados: [] };
+  global.fetch = airtable(estado);
+  try {
+    const api = freshApi();
+    const ultima = async () => (await api.buscarTrabalhosDoCliente(A, null, 'todos', 3)).ultima_alteracao;
+    assert.equal(await ultima(), '2026-11-01T12:00:00.000Z', 'sem mudança: criação mais recente');
+    t.mock.timers.tick(240000);
+    estado.alterados = [{ ...w1, fields: { ...w1.fields, 'Relatórios': pdf('https://dl.airtable.com/v2') } }];
+    await api.atualizarEscopoEmSegundoPlano();
+    assert.equal(await ultima(), '2026-11-01T12:00:00.000Z', 'só a URL temporária do anexo mudou');
+    t.mock.timers.tick(240000);
+    estado.alterados = [{ ...w1, fields: { ...w1.fields, 'Status Cliente': 'Ensaio em Andamento' } }];
+    await api.atualizarEscopoEmSegundoPlano();
+    assert.equal(await ultima(), '2026-11-01T12:00:00.000Z', 'fórmula/lookup não vira hora detectada (status tem campo próprio)');
+    t.mock.timers.tick(240000);
+    estado.alterados = [{ ...w1, fields: { ...w1.fields, 'Aprovação': 'Aprovado' } }];
+    await api.atualizarEscopoEmSegundoPlano();
+    assert.equal(await ultima(), '2026-12-01T12:12:00.000Z', 'aprovação detectada na leitura das 12:12');
+  } finally { global.fetch = anterior; }
+});
+
 test('ensaio que troca de cliente sai do escopo antigo na atualização seguinte', async () => {
   env(); const anterior = global.fetch;
   const estado = { chamadas: [], works: [work(W1, A)], alterados: [] };

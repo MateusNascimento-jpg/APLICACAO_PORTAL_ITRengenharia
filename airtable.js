@@ -270,9 +270,10 @@ let mapaAmostrasLoad = null;
 async function carregarMapaAmostras() {
     if (mapaAmostras && Date.now() - mapaAmostrasCarregadoEm < CACHE_TTL_MS) return mapaAmostras;
     if (!mapaAmostrasLoad) {
-        mapaAmostrasLoad = paginarTabelaComRitmo(TBL_AMOSTRAS, { campos: ['ID Amostra', 'Nome Amostra'], formula: "{Nome Amostra}!=''" })
+        mapaAmostrasLoad = paginarTabelaComRitmo(TBL_AMOSTRAS, { campos: ['ID Amostra', 'Nome Amostra', 'Last Modified Time'], formula: "{Nome Amostra}!=''" })
             .then(records => new Map(records
-                .map(r => [r.id, { id: String(r.fields['ID Amostra'] || '').trim(), nome: String(r.fields['Nome Amostra'] || '').trim() }])
+                .map(r => [r.id, { id: String(r.fields['ID Amostra'] || '').trim(), nome: String(r.fields['Nome Amostra'] || '').trim(),
+                    alteradoEm: r.fields['Last Modified Time'] || null }])
                 .filter(([, a]) => a.nome)))
             .catch(error => {
                 console.warn('[AMOSTRAS] Nome Amostra indisponível; cards mostram só o ID:', error.message);
@@ -586,7 +587,8 @@ const CAMPOS_TRABALHO_SNAPSHOT = [
     'ID Trabalho', 'Cliente', 'Status Cliente', 'Aprovação', 'Relatórios', 'Relatórios_Aprovados',
     'Link Ensaios', 'Nome_Completo_Ensaios ', 'Link Amostras', 'Nome da Amostra', 'Amostra',
     'Ordem de Serviço', 'Link Ordem de Serviço',
-    'Data de Chegada', 'Data Início Ensaio', 'Data de Conclusão do Ensaio', 'Data de Envio do Relatório'
+    'Data de Chegada', 'Data Início Ensaio', 'Data de Conclusão do Ensaio', 'Data de Envio do Relatório',
+    'Data da Última Mudança de Status'
 ];
 // Faixas disjuntas do 4º caractere do Record ID (base62) para ler a tabela em paralelo.
 const FAIXAS_RECORD_ID = ['0-9A-F', 'G-V', 'W-Za-l', 'm-z'];
@@ -646,6 +648,15 @@ function montarSnapshot(clientes, trabalhos, trabalhosLidosEm, completa) {
 
 let scopeRecargaCompletaEm = 0;
 function aplicarSnapshot(snapshot) {
+    // Vale para a atualização incremental e para a recarga completa.
+    if (scopeSnapshot) {
+        const anteriores = new Map(scopeSnapshot.trabalhos.map(rec => [rec.id, rec]));
+        const detectadoEm = new Date(snapshot.trabalhosLidosEm || snapshot.loadedAt).toISOString();
+        for (const rec of snapshot.trabalhos) {
+            const anterior = anteriores.get(rec.id);
+            if (anterior && camposMudaram(anterior, rec)) alteracoesDetectadas.set(rec.id, detectadoEm);
+        }
+    }
     scopeSnapshot = snapshot;
     scopeSnapshotLoadedAt = snapshot.loadedAt;
     if (snapshot.completa) scopeRecargaCompletaEm = snapshot.loadedAt;
@@ -663,6 +674,35 @@ async function recarregarScopeSnapshot(force = false) {
 
 // Margem para relógios e para alterações gravadas enquanto a leitura anterior corria.
 const MARGEM_INCREMENTAL_MS = 2 * 60 * 1000;
+
+// Alterações nos campos que o cliente vê (aprovação, relatórios, datas, vínculos) não
+// têm hora no Airtable; o portal as detecta comparando a versão nova com a anterior.
+// shortcut: hora com precisão do intervalo da atualização (4 min) e só desde que o
+// processo subiu; trocar por um campo "Last modified time" de todos os campos quando existir.
+const alteracoesDetectadas = new Map();
+// Só campos editáveis: fórmulas e lookups mudam sem LAST_MODIFIED_TIME e só seriam vistos
+// na recarga de 3 h, com hora errada. Status e amostras já têm hora exata no Airtable.
+const CAMPOS_EDITAVEIS = ['Cliente', 'Aprovação', 'Relatórios', 'Relatórios_Aprovados', 'Amostra', 'Ordem de Serviço',
+    'Data Início Ensaio', 'Data de Conclusão do Ensaio', 'Data de Envio do Relatório'];
+const valorComparavel = v => JSON.stringify(Array.isArray(v)
+    ? v.map(x => (x && typeof x === 'object' && x.id ? [x.id, x.filename] : x)) : v ?? null); // URL de anexo muda sozinha
+function camposMudaram(antes, depois) {
+    return CAMPOS_EDITAVEIS.some(campo => valorComparavel(antes.fields?.[campo]) !== valorComparavel(depois.fields?.[campo]));
+}
+
+// Última alteração dos trabalhos do cliente: a mais recente entre criação, troca de status
+// (campo do Airtable), edição das amostras ligadas (campo do Airtable) e mudança detectada.
+function ultimaAlteracaoDosTrabalhos(trabalhos, mapaAmostras) {
+    let maior = null;
+    for (const rec of trabalhos) {
+        const amostras = (Array.isArray(rec.fields?.['Amostra']) ? rec.fields['Amostra'] : []).map(id => mapaAmostras.get(id)?.alteradoEm);
+        for (const valor of [rec.createdTime, primeiro(rec.fields?.['Data da Última Mudança de Status']), alteracoesDetectadas.get(rec.id), ...amostras]) {
+            const ms = valor ? Date.parse(valor) : NaN;
+            if (Number.isFinite(ms) && (maior === null || ms > maior)) maior = ms;
+        }
+    }
+    return maior === null ? null : new Date(maior).toISOString();
+}
 
 // Só os ensaios alterados desde a última leitura (LAST_MODIFIED_TIME cobre edições de
 // usuário, automação e API, inclusive troca de Cliente). Apagados e lookups vindos de
@@ -827,6 +867,9 @@ async function buscarTrabalhosDoCliente(recordIdCliente, offset = null, modo = '
     return {
         nome_cliente: cliente.idCliente || cliente.nome || null,
         trabalhos,
+        // Sobre TODOS os trabalhos do escopo, mesmo no modo "recente".
+        ultima_alteracao: ultimaAlteracaoDosTrabalhos(
+            snapshot.trabalhos.filter(rec => trabalhoDentroDoEscopo(rec, scopeClientIds)), mapaAmostras),
         offset: null,
         tem_mais: false,
         modo
