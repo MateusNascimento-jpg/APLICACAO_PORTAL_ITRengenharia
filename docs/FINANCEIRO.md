@@ -74,11 +74,12 @@ parcela estava paga nem qual documento era de qual parcela.
 **Detalhes (inline, recolhidos por padrão):**
 
 1. **Contrato**: status do contrato (`Contratos.Status do Contrato`), prazo
-   para pagamento, **responsável pela assinatura do contrato** e os documentos
-   do contrato (proposta e comprovante). O responsável é o mesmo nome e rótulo
-   do Comprovante de Contrato: `Clientes.Nome Contato Cliente` da base principal
-   do Portal, buscado pelo CNPJ da sessão (`buscarContatoContrato`) e enviado
-   como `assinante` em `GET /api/financeiro`. É um nome por cliente, igual em
+   para pagamento, **Responsável Comercial** e os documentos do contrato
+   (proposta e comprovante). O nome é o mesmo do "Responsável pela assinatura do
+   contrato" no Comprovante de Contrato (o rótulo do card é mais curto para
+   caber na grade): `Clientes.Nome Contato Cliente` da base principal do Portal,
+   buscado pelo CNPJ da sessão (`buscarContatoContrato`) e enviado como
+   `assinante` em `GET /api/financeiro`. É um nome por cliente, igual em
    todos os contratos, e mostra o cadastro atual (o PDF guarda o do dia do
    aceite). Campo vazio ou consulta com falha = "Não informado", sem bloquear
    o painel.
