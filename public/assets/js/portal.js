@@ -98,6 +98,7 @@ var VALORES_ETAPA = ETAPAS.map(function(e){ return e.valor; });
 
 
 var NOME_CLIENTE = 'Sua empresa';
+var ULTIMA_ALTERACAO = null; // última alteração de qualquer trabalho do cliente (servidor)
 
 /* ---- Estado ---- */
 var TODOS = [];          // todos os trabalhos carregados
@@ -175,7 +176,11 @@ function dataValida(valor){
 function atualizarFreshness(trabalhos){
   var el = document.getElementById('freshnessTxt');
   if(!el) return;
+  // Preferência: última alteração vinda do servidor (status, amostra, relatório, datas
+  // de qualquer trabalho do cliente). Sem ela, a criação mais recente, como antes.
   var datas = (trabalhos || []).map(function(t){ return dataValida(t.data_ordenacao || t.data); }).filter(Boolean);
+  var doServidor = dataValida(ULTIMA_ALTERACAO);
+  if(doServidor) datas = [doServidor];
   if(!datas.length){ el.textContent = 'Dados sincronizados com o laboratório'; return; }
   var ultima = new Date(Math.max.apply(null, datas.map(function(d){ return d.getTime(); })));
   el.textContent = 'Última movimentação em ' + ultima.toLocaleDateString('pt-BR') + ' às ' + ultima.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
@@ -603,6 +608,7 @@ async function carregarDados(modo, aoChegarPagina){
     var dados = await resp.json();
     if(!dados.sucesso) throw new Error(dados.erro || 'Falha ao carregar dados');
     nome = dados.nome_cliente || nome;
+    ULTIMA_ALTERACAO = dados.ultima_alteracao || ULTIMA_ALTERACAO;
     (dados.trabalhos || []).forEach(function(t){ todos.push(t); });
     offset = dados.offset || null;
     paginas += 1;
