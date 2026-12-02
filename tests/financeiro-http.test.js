@@ -32,6 +32,7 @@ base.tabelas[S.TABELAS.PROPOSTA].push({ id: rid('PropC1'), fields: { [S.PROPOSTA
 
 let limiteOk = true;
 const auditoria = [];
+const contatos = { consultas: [], falhar: false };
 const raiz = path.resolve(__dirname, '..') + path.sep;
 const realLoad = Module._load;
 Module._load = function (request, parent, isMain) {
@@ -47,7 +48,14 @@ Module._load = function (request, parent, isMain) {
     if (doPortal && request === './lib/rate-limit')
         return { consume: async () => (limiteOk ? { ok: true } : { ok: false, retryAfterMs: 30_000 }), reset: async () => {}, defensiveDelay: async () => {} };
     if (doPortal && request === './lib/audit') return { audit: async (req, evento, dados) => { auditoria.push({ evento, ...dados }); } };
-    if (doPortal && request === './airtable' && parent.filename.endsWith('server.js')) return { temTrabalhosAutorizados: async () => false };
+    if (doPortal && request === './airtable' && parent.filename.endsWith('server.js')) return {
+        temTrabalhosAutorizados: async () => false,
+        buscarContatoContrato: async cnpj => {
+            contatos.consultas.push(cnpj);
+            if (contatos.falhar) throw new Error('Airtable fora do ar');
+            return { responsavel: 'Maria Souza', whatsapp: '+55 61 98170-2746' };
+        },
+    };
     if (doPortal && request === './finance-airtable' && parent.filename.endsWith('server.js')) return base.airtable;
     return realLoad.call(this, request, parent, isMain);
 };
@@ -121,6 +129,27 @@ test('lista: escopo pela sessão (query ignorada), sem URLs do Airtable e sem ca
 
     const deB = await (await get('/api/financeiro', { cnpj: CNPJ_B })).json();
     assert.deepEqual(deB.contratos.map(c => c.nome), ['C200-2026']);
+});
+
+test('assinante: nome do comprovante pelo CNPJ da sessão; falha não derruba o painel', async () => {
+    contatos.consultas.length = 0;
+    const dados = await (await get(`/api/financeiro?cnpj=${CNPJ_B}`)).json();
+    assert.equal(dados.assinante, 'Maria Souza');
+    assert.deepEqual(contatos.consultas, [CNPJ_A], 'só o CNPJ da sessão, nunca o da query');
+    assert.doesNotMatch(JSON.stringify(dados), /98170/, 'WhatsApp do cadastro não vai para o Financeiro');
+    const avisos = [];
+    const aviso = console.warn;
+    console.warn = m => avisos.push(String(m));
+    contatos.falhar = true;
+    try {
+        const resposta = await get('/api/financeiro');
+        assert.equal(resposta.status, 200);
+        const semNome = await resposta.json();
+        assert.equal(semNome.assinante, null);
+        assert.deepEqual(semNome.contratos.map(c => c.nome), dados.contratos.map(c => c.nome));
+    } finally { contatos.falhar = false; console.warn = aviso; }
+    assert.ok(avisos.some(m => m.endsWith('FIN_ASSINANTE_INDISPONIVEL')), 'falha registrada só com o código');
+    assert.ok(!avisos.some(m => m.includes(CNPJ_A) || m.includes('Maria')));
 });
 
 test('documentos: PDF inline, XML como download, cabeçalhos seguros e auditoria', async () => {

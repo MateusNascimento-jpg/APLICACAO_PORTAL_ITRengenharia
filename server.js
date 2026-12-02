@@ -11,6 +11,7 @@ const {
     buscarClientePorCnpj,
     buscarIdentidadeAcesso,
     buscarContatosConta,
+    buscarContatoContrato,
     buscarClientePorId,
     resolverEscopoCliente,
     carregarScopeSnapshot,
@@ -802,6 +803,7 @@ app.get('/api/propostas/:id/documento/:anexoId', autenticado, somenteClientePort
 // ---------- Financeiro: contratos e faturas (somente leitura) ----------
 require('./lib/financeiro').install(app, {
     airtable: require('./finance-airtable'),
+    contatoContrato: buscarContatoContrato,
     auth: autenticado,
     client: somenteClientePortal,
     consume,
