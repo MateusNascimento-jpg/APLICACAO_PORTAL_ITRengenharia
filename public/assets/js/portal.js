@@ -276,7 +276,7 @@ function aplicarFiltros(){
   visiveis = TODOS.filter(function(t){
     // busca multi-palavra em ensaio + sigla + amostra + OS + norma
     if(termos.length){
-      var alvo = normalizar(t.ensaio+' '+t.sigla+' '+t.amostra+' '+(t.os||'')+' '+(t.norma||''));
+      var alvo = normalizar(t.ensaio+' '+t.sigla+' '+t.amostra+' '+(t.amostra_nome||'')+' '+(t.os||'')+' '+(t.norma||''));
       for(var i=0;i<termos.length;i++){ if(alvo.indexOf(termos[i])<0) return false; }
     }
     // etapa (CUMULATIVO): marcar "Amostra Recebida" mostra todos que JÁ
@@ -400,9 +400,11 @@ function montarCard(t){
   }
 
   // AMOSTRA: agora é o TÍTULO do card (com ícone de tubo de ensaio).
-  // Nome completo; "+N" se houver mais de uma amostra no trabalho.
-  var amostraTxt = t.amostra || '—';
-  var amostraHtml = '<span class="amostra-nome-completo">'+esc(amostraTxt)+'</span>';
+  // Nome Amostra do cliente em destaque e o ID Amostra (código da ITR) menor ao
+  // lado; sem nome cadastrado, só o ID. "+N" se houver mais de uma amostra.
+  var amostraTxt = t.amostra_nome || t.amostra || '—';
+  var amostraHtml = '<span class="amostra-nome-completo">'+esc(amostraTxt)+'</span>'
+    + (t.amostra_nome && t.amostra ? '<span class="amostra-id">'+esc(t.amostra)+'</span>' : '');
   var extraHtml = (t.amostra_extra && t.amostra_extra > 0)
     ? '<span class="extra" title="Mais '+t.amostra_extra+' amostra(s) neste trabalho">+'+t.amostra_extra+'</span>'
     : '';

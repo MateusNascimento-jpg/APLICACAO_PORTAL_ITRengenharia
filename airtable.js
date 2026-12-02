@@ -258,6 +258,42 @@ async function lerMapaOS() {
     return mapaOS;
 }
 
+// ==================== NOME DA AMOSTRA DADO PELO CLIENTE (com cache) ====================
+// O card mostra "Nome Amostra" (nome do cliente) com o "ID Amostra" (código da ITR)
+// ao lado. O nome existe só na tabela de amostras: lemos apenas os registros com
+// nome preenchido. Falha (tabela ou campo renomeado) nunca derruba o portal: o card
+// mostra só o ID, como antes, e a próxima tentativa espera o TTL do cache.
+const TBL_AMOSTRAS = 'Amostras';
+let mapaAmostras = null;
+let mapaAmostrasCarregadoEm = 0;
+let mapaAmostrasLoad = null;
+async function carregarMapaAmostras() {
+    if (mapaAmostras && Date.now() - mapaAmostrasCarregadoEm < CACHE_TTL_MS) return mapaAmostras;
+    if (!mapaAmostrasLoad) {
+        mapaAmostrasLoad = paginarTabelaComRitmo(TBL_AMOSTRAS, { campos: ['ID Amostra', 'Nome Amostra'], formula: "{Nome Amostra}!=''" })
+            .then(records => new Map(records
+                .map(r => [r.id, { id: String(r.fields['ID Amostra'] || '').trim(), nome: String(r.fields['Nome Amostra'] || '').trim() }])
+                .filter(([, a]) => a.nome)))
+            .catch(error => {
+                console.warn('[AMOSTRAS] Nome Amostra indisponível; cards mostram só o ID:', error.message);
+                return mapaAmostras || new Map();
+            })
+            .then(mapa => { mapaAmostras = mapa; mapaAmostrasCarregadoEm = Date.now(); return mapa; })
+            .finally(() => { mapaAmostrasLoad = null; });
+    }
+    return mapaAmostrasLoad;
+}
+
+// Nome do cliente para a amostra exibida, buscado só entre as amostras ligadas a
+// ESTE trabalho (Record IDs de 'Amostra'), nunca por texto: IDs como "Amostra 02"
+// se repetem entre clientes. Nome igual ao ID não é repetido.
+function nomeDaAmostra(f, idExibido, mapa) {
+    const ligadas = (Array.isArray(f['Amostra']) ? f['Amostra'] : []).map(id => mapa.get(id)).filter(Boolean);
+    const amostra = ligadas.find(a => a.id === idExibido) || (ligadas.length === 1 ? ligadas[0] : null);
+    if (!amostra || amostra.nome.toLowerCase() === String(idExibido || '').trim().toLowerCase()) return null;
+    return amostra.nome;
+}
+
 // ==================== RECARGA SOB DEMANDA (cache miss) ====================
 // Quando um recordId/sigla nao e encontrado no mapa cacheado, pode ser que
 // tenha sido criado no Airtable DEPOIS da ultima carga (ver "Armadilha
@@ -422,7 +458,7 @@ function resolverAmostra(f) {
 // 'os_extra', 'ensaio_lixo' (para o front esconder do filtro se quiser).
 // Assincrona: traduzirOS() e a resolucao de ensaio/norma podem recarregar o
 // dicionario cacheado em caso de cache miss (ver "Armadilha CRÍTICA" no CLAUDE.md).
-async function formatar(rec, mapa, mapaOrdens) {
+async function formatar(rec, mapa, mapaOrdens, mapaAmostras = new Map()) {
     const f = rec.fields;
 
     // PDF: SO de "Relatórios_Aprovados" (regra: cliente so ve o que o diretor aprovou).
@@ -453,8 +489,9 @@ async function formatar(rec, mapa, mapaOrdens) {
     // NORMA(S): da tabela Ensaios, casando pela(s) sigla(s) de Link Ensaios
     const norma = resolverNormas(f, mapaFinal);
 
-    // AMOSTRA: primeira + "+N"
+    // AMOSTRA: primeira + "+N"; nome dado pelo cliente quando cadastrado
     const amo = resolverAmostra(f);
+    const amostraNome = nomeDaAmostra(f, amo.amostra, mapaAmostras);
 
     // OS: primeira traduzida + "+N" (forma segura, tratando como lista)
     // Diagnostico (jul/2026) mostrou que 'Ordem de Serviço' (link direto) esta
@@ -496,8 +533,10 @@ async function formatar(rec, mapa, mapaOrdens) {
         ensaio_lixo: ens.ehLixo,          // o front esconde do filtro se for true
         sigla: primeiro(f['Link Ensaios']) || '',
 
-        // AMOSTRA (em destaque no card)
+        // AMOSTRA (em destaque no card): ID Amostra (código da ITR) e, quando
+        // cadastrado, o Nome Amostra do cliente, que vira o título principal
         amostra: amo.amostra,
+        amostra_nome: amostraNome,
         amostra_extra: amo.amostra_extra, // quantas amostras a mais (para "+N")
 
         // ORDEM DE SERVICO
@@ -766,7 +805,7 @@ async function buscarTrabalhosDoCliente(recordIdCliente, offset = null, modo = '
     if (!cliente) return { nome_cliente: null, trabalhos: [], offset: null, tem_mais: false, modo };
 
     const scopeClientIds = cliente.scopeClientIds;
-    const [mapa, mapaOrdens] = await Promise.all([carregarMapaEnsaios(), carregarMapaOS()]);
+    const [mapa, mapaOrdens, mapaAmostras] = await Promise.all([carregarMapaEnsaios(), carregarMapaOS(), carregarMapaAmostras()]);
 
     // Tenant isolation fail-closed: apenas linked-record IDs explicitamente
     // pertencentes ao escopo resolvido entram no payload. Nome/CNPJ/amostra nunca
@@ -782,7 +821,7 @@ async function buscarTrabalhosDoCliente(recordIdCliente, offset = null, modo = '
         vistos.add(rec.id); return true;
     });
 
-    const trabalhos = (await Promise.all(unicos.map(rec => formatar(rec, mapa, mapaOrdens))))
+    const trabalhos = (await Promise.all(unicos.map(rec => formatar(rec, mapa, mapaOrdens, mapaAmostras))))
         .sort((a, b) => new Date(b.data_ordenacao || 0) - new Date(a.data_ordenacao || 0));
 
     return {
