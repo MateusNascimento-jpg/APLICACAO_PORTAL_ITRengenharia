@@ -24,7 +24,7 @@ function env() {
   process.env.PORTAL_SCOPE_PAGE_PACE_MS = '120';
 }
 
-async function runScenario({ clients, works, seedId, modo = 'todos', presence = false }) {
+async function runScenario({ clients, works, seedId, modo = 'todos', presence = false, amostras = [] }) {
   env();
   const originalFetch = global.fetch;
   global.fetch = async url => {
@@ -33,6 +33,11 @@ async function runScenario({ clients, works, seedId, modo = 'todos', presence = 
     if (parsed.pathname.endsWith('/tblJAP4Av9sWm8SmL')) return jsonResponse({ records: works });
     if (parsed.pathname.endsWith('/tblYtVM2crMxpxHgG')) return jsonResponse({ records: [] });
     if (decodeURIComponent(parsed.pathname).endsWith('/Ordem de Serviço')) return jsonResponse({ records: [] });
+    if (parsed.pathname.endsWith('/Amostras')) {
+      assert.equal(parsed.searchParams.get('filterByFormula'), "{Nome Amostra}!=''", 'só amostras com nome');
+      assert.deepEqual(parsed.searchParams.getAll('fields[]'), ['ID Amostra', 'Nome Amostra']);
+      return jsonResponse({ records: amostras });
+    }
     throw new Error(`URL nao prevista: ${url}`);
   };
   try {
@@ -57,6 +62,24 @@ test('escopo empresarial mantém filiais distintas isoladas sem vínculo autoriz
   const result=await runScenario({clients,works,seedId:A});
   assert.equal(result.trabalhos.length,4);
   assert.ok(result.trabalhos.every(t=>t.id!==`rec${'F'.repeat(14)}`));
+});
+
+test('card traz o Nome Amostra do cliente com o ID; sem nome, só o ID; nome só da amostra ligada ao trabalho', async () => {
+  const A=`rec${'K'.repeat(14)}`;
+  const S1=`rec${'L'.repeat(14)}`, S2=`rec${'M'.repeat(14)}`, S3=`rec${'N'.repeat(14)}`, S4=`rec${'O'.repeat(14)}`;
+  const clients=[{id:A,fields:{'ID Cliente':'Empresa K','Nome Cliente':'Empresa K',CNPJ:'33333333000133','Email Cliente':'k@k.com'}}];
+  const work=(n,link,amostra)=>({id:`rec${n.repeat(14)}`,createdTime:'2026-09-01T12:00:00.000Z',
+    fields:{Cliente:[A],'ID Trabalho':`Empresa K_${n}`,'Link Amostras':link,Amostra:amostra,'Status Cliente':'Amostra Recebida'}});
+  const works=[work('P','26-0504',[S1]),work('Q','Amostra 02',[S2]),work('R','AMOSTRA 06',[S3]),work('S','X-1',[])];
+  // Só as amostras com nome voltam do Airtable; S4 é de outro trabalho e tem o mesmo texto "X-1".
+  const amostras=[
+    {id:S1,fields:{'ID Amostra':'26-0504','Nome Amostra':'Jazida 1 Furo 127'}},
+    {id:S3,fields:{'ID Amostra':'AMOSTRA 06','Nome Amostra':'Amostra 06'}},
+    {id:S4,fields:{'ID Amostra':'X-1','Nome Amostra':'Nome de outro cliente'}}
+  ];
+  const result=await runScenario({clients,works,seedId:A,amostras});
+  const porLink=Object.fromEntries(result.trabalhos.map(t=>[t.amostra,t.amostra_nome]));
+  assert.deepEqual(porLink,{'26-0504':'Jazida 1 Furo 127','Amostra 02':null,'AMOSTRA 06':null,'X-1':null});
 });
 
 test('uma amostra igual isolada nao rompe tenant isolation', async () => {
@@ -178,7 +201,7 @@ test('login seguido de listagens concorrentes compartilha clientes e dicionário
   await api.buscarIdentidadeAcesso('12345678000190');
   await Promise.all(Array.from({length:8},()=>api.buscarTrabalhosDoCliente('recAAAAAAAAAAAAAA')));
   // Ensaios: uma única carga, lida em 4 faixas paralelas de Record ID.
-  assert.deepEqual(counts,{tblkQxQ6q7cBKXZ3C:1,tblJAP4Av9sWm8SmL:4,tblYtVM2crMxpxHgG:1,'Ordem de Serviço':1});
+  assert.deepEqual(counts,{tblkQxQ6q7cBKXZ3C:1,tblJAP4Av9sWm8SmL:4,tblYtVM2crMxpxHgG:1,'Ordem de Serviço':1,Amostras:1});
  } finally {global.fetch=previous;}
 });
 

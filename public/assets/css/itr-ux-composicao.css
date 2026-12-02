@@ -137,6 +137,8 @@ body { background: var(--bg); color: var(--txt); padding-bottom: 0; transition: 
 .work, .work:hover { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 20px 22px; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; transform: none; }
 .work .cab { padding-bottom: 13px; border-bottom: 1px solid var(--line-soft); }
 .work .amostra-titulo { font-weight: 700; font-size: 17px; }
+/* ID Amostra (código da ITR) ao lado do nome dado pelo cliente: menor e translúcido. */
+.work .amostra-titulo .amostra-id { margin-left: 8px; font-size: 13px; font-weight: 500; opacity: .7; white-space: nowrap; }
 /* Destaque de conclusão: restaura a pulsação original somente em “Relatório Disponível”.
    Outras etapas seguem sem efeitos decorativos, conforme a identidade aprovada. */
 .tl .et.atual .bolha { animation: none; box-shadow: none; }
