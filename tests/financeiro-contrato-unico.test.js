@@ -126,7 +126,7 @@ test('tela: um cartão por contrato com valor, divisão em %, progresso e próxi
     assert.equal(c03.querySelector('.financeiro-contrato-situacao').textContent, 'Próxima parcela: Parcela Única · aguardando emissão da NF');
 });
 
-test('Detalhes: responsável pela assinatura vem do painel e aparece igual em cada contrato', async () => {
+test('Detalhes: responsável comercial vem do painel e aparece igual em cada contrato', async () => {
     const { base, ids } = baseC02C03();
     const { document } = await executarFinanceiro({ ...(await painelDe(base)), assinante: 'Maria Souza' });
     for (const id of [ids.c02, ids.c03]) {
@@ -152,7 +152,7 @@ test('Detalhes: começa recolhido; abre só o contrato clicado, com o contrato e
 
     assert.deepEqual(detalhe02.querySelectorAll('h4').map(h => h.textContent), ['Contrato', 'Parcelas']);
     assert.deepEqual(detalhe02.querySelectorAll('dt').map(dt => dt.textContent),
-        ['Status do contrato', 'Prazo para pagamento', 'Responsável pela assinatura do contrato']);
+        ['Status do contrato', 'Prazo para pagamento', 'Responsável Comercial']);
     assert.deepEqual(detalhe02.querySelectorAll('dd').map(dd => dd.textContent), ['Ativo', '10 dias após a emissão da NF', 'Não informado']);
     const docsContrato = detalhe02.querySelector('.financeiro-secao-contrato').querySelectorAll('li.financeiro-documento');
     assert.deepEqual(docsContrato.map(li => li.querySelector('strong').textContent), ['Proposta comercial']);
