@@ -40,8 +40,11 @@ test('outbox: perda de resposta repete mesmo ID; recibo idempotente evita segund
             return new Response(JSON.stringify({ ok: true, eventId: body.eventId }));
         },
     });
+    const antes = Date.now();
     await worker.deliver(payload.eventId);
     assert.equal(store.events.get(payload.eventId).status, 'pending');
+    const espera = Number(store.events.get(payload.eventId).next_at) - antes;
+    assert.ok(espera >= 2000 && espera < 3000, `nova tentativa em ~2 s, não 30 s (${espera} ms)`);
     store.events.get(payload.eventId).next_at = 0;
     await Promise.all([worker.deliver(payload.eventId), worker.deliver(payload.eventId)]);
     assert.equal(store.events.get(payload.eventId).status, 'sent');
