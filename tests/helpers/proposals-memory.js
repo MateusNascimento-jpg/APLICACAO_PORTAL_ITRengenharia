@@ -14,6 +14,9 @@ function memoryStore() {
         events,
         config: { enabled: true, cutoff: 1 },
         settings: async () => clone(store.config),
+        saveWebhook: async (dados) => {
+            Object.assign(store.config, clone(dados));
+        },
         state: async (id) => clone(states.get(id) || {}),
         saveState: async (id, value) => {
             states.set(id, clone(value));

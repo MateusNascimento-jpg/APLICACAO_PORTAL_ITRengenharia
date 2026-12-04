@@ -301,10 +301,28 @@ async function obterDocumentoProposta(cnpj, propostaId, attachmentId) {
     return { nome: anexo.filename || 'Proposta.pdf', tipo: anexo.type, tamanho: anexo.size, url: anexo.url };
 }
 
-async function listarCandidatas(cutoff) {
+// `desde`: só as alteradas depois desse instante (verificação rápida disparada pelo webhook).
+async function listarCandidatas(cutoff, desde = null) {
     const timestamp = new Date(cutoff).toISOString();
-    return listarTodos(TBL_PROPOSTAS, [F_CLIENTE, F_STATUS, F_PDF], `IS_AFTER(CREATED_TIME(), DATETIME_PARSE('${timestamp}'))`);
+    const criadas = `IS_AFTER(CREATED_TIME(), DATETIME_PARSE('${timestamp}'))`;
+    return listarTodos(TBL_PROPOSTAS, [F_CLIENTE, F_STATUS, F_PDF], desde
+        ? `AND(${criadas}, IS_AFTER(LAST_MODIFIED_TIME(), DATETIME_PARSE('${new Date(desde).toISOString()}')))`
+        : criadas);
 }
+
+// Webhook do Airtable: a base financeira avisa o portal quando um registro muda.
+// Exige o escopo webhook:manage no token. A chave (macSecretBase64) só vem na criação.
+const urlWebhooks = () => `https://api.airtable.com/v0/bases/${finance.baseId}/webhooks`;
+const postJson = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const webhooks = {
+    listar: async () => (await request(urlWebhooks())).webhooks || [],
+    criar: notificationUrl => request(urlWebhooks(), postJson({
+        notificationUrl, specification: { options: { filters: { dataTypes: ['tableData'] } } },
+    })),
+    renovar: id => request(`${urlWebhooks()}/${id}/refresh`, postJson({})),
+    ativarAvisos: id => request(`${urlWebhooks()}/${id}/enableNotifications`, postJson({ enable: true })),
+    apagar: id => request(`${urlWebhooks()}/${id}`, { method: 'DELETE' }),
+};
 
 // Leitura de um registro pelo Record ID, usada pelo módulo Financeiro
 // (lib/financeiro). Somente GET; registro inexistente retorna null.
@@ -324,6 +342,7 @@ module.exports = {
     carregarPropostaAtual,
     atualizarDecisao,
     listarCandidatas,
+    webhooks,
     obterDocumentoProposta,
     // Financeiro (somente leitura): reaproveita paginação, retries e timeout.
     listarRegistros: listarTodos,
