@@ -16,6 +16,40 @@ Module._load = originalLoad;
 const id = 'recAAAAAAAAAAAAAA';
 const client = 'recBBBBBBBBBBBBBB';
 
+test('verificação rápida filtra só propostas alteradas; webhooks usam os endereços da API', async () => {
+    const originalFetch = global.fetch;
+    const chamadas = [];
+    global.fetch = async (url, options = {}) => {
+        chamadas.push({ url: new URL(String(url)), method: options.method || 'GET', body: options.body });
+        return new Response(JSON.stringify({ records: [], webhooks: [], id: 'achX', macSecretBase64: 'eA==' }));
+    };
+    try {
+        await finance.listarCandidatas(Date.parse('2026-01-01T00:00:00Z'), Date.parse('2026-12-04T12:00:00Z'));
+        await finance.listarCandidatas(Date.parse('2026-01-01T00:00:00Z'));
+        const destino = 'https://portal.example.test/internal/proposals/airtable-webhook';
+        await finance.webhooks.listar();
+        await finance.webhooks.criar(destino);
+        await finance.webhooks.renovar('achABC');
+        await finance.webhooks.ativarAvisos('achABC');
+        await finance.webhooks.apagar('achABC');
+        const [recente, completa, ...hooks] = chamadas;
+        assert.equal(recente.url.searchParams.get('filterByFormula'),
+            "AND(IS_AFTER(CREATED_TIME(), DATETIME_PARSE('2026-01-01T00:00:00.000Z')), IS_AFTER(LAST_MODIFIED_TIME(), DATETIME_PARSE('2026-12-04T12:00:00.000Z')))");
+        assert.equal(completa.url.searchParams.get('filterByFormula'), "IS_AFTER(CREATED_TIME(), DATETIME_PARSE('2026-01-01T00:00:00.000Z'))");
+        assert.deepEqual(hooks.map(c => `${c.method} ${c.url.pathname}`), [
+            'GET /v0/bases/appTest/webhooks',
+            'POST /v0/bases/appTest/webhooks',
+            'POST /v0/bases/appTest/webhooks/achABC/refresh',
+            'POST /v0/bases/appTest/webhooks/achABC/enableNotifications',
+            'DELETE /v0/bases/appTest/webhooks/achABC',
+        ]);
+        assert.deepEqual(JSON.parse(hooks[1].body), { notificationUrl: destino, specification: { options: { filters: { dataTypes: ['tableData'] } } } });
+        assert.deepEqual(JSON.parse(hooks[3].body), { enable: true });
+    } finally {
+        global.fetch = originalFetch;
+    }
+});
+
 test('GET individual não envia fields[]; PDF exige o vínculo atual e nunca volta ao primeiro anexo', async (t) => {
     const originalFetch = global.fetch;
     const calls = [];
